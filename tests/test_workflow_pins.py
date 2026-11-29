@@ -34,3 +34,12 @@ def test_every_action_is_pinned_to_a_commit_sha():
 def test_dependabot_keeps_the_pins_current():
     text = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
     assert 'package-ecosystem: "github-actions"' in text
+
+
+def test_release_workflow_is_read_only_except_the_publishing_job():
+    import yaml
+
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+    assert workflow["permissions"] == {"contents": "read"}
+    writers = [name for name, job in workflow["jobs"].items() if (job.get("permissions") or {}).get("contents") == "write"]
+    assert writers == ["release"], writers

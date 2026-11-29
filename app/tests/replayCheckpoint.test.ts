@@ -1806,3 +1806,16 @@ test('a relaunch off a complete restore writes only what changed, never the whol
   assert.ok(diskMessages(second.cache, 'general').some((m: any) => m.id === 'after-restart'), 'and the message is on the disk');
   assert.equal(diskMessages(second.cache, 'general').length, 401, 'with the whole history still in front of it');
 });
+
+test('removing a bot leaves a sibling whose id starts with its own untouched', async () => {
+  const h = harness();
+  const cache = h.cache;
+  await h.connect(seed(1, 3, 20));
+  await h.join(0);
+  cache.set('replay:s2', { retired: false });
+  cache.set('replay:s2:v2', { v: 2, cursor: { scope: 'scope', epoch: 'epoch', cursor: 7 } });
+  cache.set('replay:s2:m:c0', { messages: [], deleted: [] });
+  await h.store.getState().removeServer('s');
+  assert.equal([...cache.keys()].some((k) => k === 'replay:s' || k.startsWith('replay:s:')), false, 'its own checkpoint is gone');
+  assert.deepEqual([...cache.keys()].filter((k) => k.startsWith('replay:s2')).sort(), ['replay:s2', 'replay:s2:m:c0', 'replay:s2:v2']);
+});

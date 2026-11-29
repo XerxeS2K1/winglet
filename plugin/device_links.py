@@ -12,6 +12,7 @@ import hmac
 import re
 import secrets
 import time
+import unicodedata
 from typing import Any
 
 from aiohttp import web
@@ -94,7 +95,7 @@ class DeviceLinks:
                 raise ValueError("This browser needs its own signing key.")
             if data.get("platform") != "web":
                 raise ValueError("This link is for a web browser.")
-            if not isinstance(name, str) or not name.strip() or len(name) > 64 or any(ord(c) < 32 for c in name):
+            if not isinstance(name, str) or not name.strip() or len(name) > 64 or any(unicodedata.category(c).startswith("C") for c in name):
                 raise ValueError("Enter a browser name of 1–64 characters.")
         except (ValueError, TypeError, keys.SealError):
             self.hub._pair_failed("link:" + peer)

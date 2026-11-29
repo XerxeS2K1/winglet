@@ -50,7 +50,7 @@ from .store import ROLES, Store, new_id
 
 logger = logging.getLogger(__name__)
 
-VERSION = "0.12.11"
+VERSION = "0.12.12"
 # Wire protocol: bumped only for breaking changes. The app compares these to its own and asks for
 # whichever side is out of date to be updated.
 PROTOCOL = 2
@@ -368,6 +368,7 @@ class Hub:
         self.max_upload_bytes = _env_mb("WINGLET_MAX_UPLOAD_MB", 50)
         self.device_daily_upload_bytes = _env_mb("WINGLET_DAILY_UPLOAD_MB", 500)
         self.total_upload_bytes = _env_mb("WINGLET_UPLOAD_STORAGE_MB", 4096)
+        self._upload_reserved: Dict[str, int] = {}  # device id -> bytes held by uploads still streaming
         # Optional providers installed by the adapter (the hub never imports Hermes).
         self.commands_provider: Optional[Callable[[], List[Dict[str, Any]]]] = None
         # Resolves a typed command or alias to Hermes's canonical name ("" when unknown).
@@ -1886,13 +1887,27 @@ class Hub:
         chat_id = request.match_info["chat_id"]
         self._visible_chat(device, chat_id)
         day_used = self.store.upload_bytes_since(device["id"], time.time() - 86400)
-        day_left = self.device_daily_upload_bytes - day_used
-        store_left = self.total_upload_bytes - self.store.total_upload_bytes()
+        day_left = self.device_daily_upload_bytes - day_used - self._upload_reserved.get(device["id"], 0)
+        store_left = self.total_upload_bytes - self.store.total_upload_bytes() - sum(self._upload_reserved.values())
         if day_left <= 0:
             return _error(429, "You've reached today's upload limit for this device. Try again tomorrow.")
         if store_left <= 0:
             return _error(507, "The server's upload storage is full. Delete old chats or raise WINGLET_UPLOAD_STORAGE_MB.")
         limit = min(self.max_upload_bytes, day_left, store_left)
+        # Hold the allowance for this upload before reading any of the body, so parallel uploads cannot
+        # each spend the same remaining bytes. The reservation is released when the request ends.
+        self._upload_reserved[device["id"]] = self._upload_reserved.get(device["id"], 0) + limit
+        try:
+            return await self._receive_upload(request, device, chat_id, limit)
+        finally:
+            left = self._upload_reserved.get(device["id"], 0) - limit
+            if left > 0:
+                self._upload_reserved[device["id"]] = left
+            else:
+                self._upload_reserved.pop(device["id"], None)
+
+    async def _receive_upload(self, request: web.Request, device: Dict[str, Any], chat_id: str,
+                              limit: int) -> web.Response:
         try:
             reader = await request.multipart()
         except Exception:
@@ -2599,8 +2614,11 @@ class Hub:
         upload = self.store.get_upload(media_id)
         if (self.media_dir / media_id / REVOKED_MARKER).exists():
             return _error(404, "not found")  # deleted, even if the files outlived the row
-        path = (self.media_dir / media_id / name).resolve()
-        inside = self.media_dir.resolve() in path.parents
+        # The file must live inside this upload's own folder: a name such as "../<other id>/x" cannot reach
+        # another upload through this upload's signed link.
+        upload_dir = (self.media_dir / media_id).resolve()
+        path = (upload_dir / name).resolve()
+        inside = upload_dir.parent == self.media_dir.resolve() and upload_dir in path.parents
         try:
             mtime = path.stat().st_mtime if inside else None
         except OSError:
@@ -2622,7 +2640,10 @@ class Hub:
                 valid = upload is not None or (mtime is not None and
                                                mtime >= time.time() - MEDIA_KEEP_SECONDS)
         if not valid:
-            self._require(request)  # older links used the device token
+            device = self._require(request)  # older links used the device token
+            # A token proves a paired device, not that it may see this chat's files.
+            if upload is not None and not self.can_see(device, self.store.get_chat(upload["chat_id"])):
+                return _error(404, "not found")
         if not inside or not path.is_file():
             return _error(404, "not found")
         # Uploads were sniffed on arrival; never trust a file's extension over its bytes.
