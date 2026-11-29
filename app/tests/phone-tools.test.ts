@@ -66,3 +66,14 @@ test('each sensitive tool independently checks and revokes its matching grant',a
   await s.policy.execute(r.id,r.nonce);assert.equal(s.reads,0);s.policy.clear();
  }
 });
+
+test('a request in ask mode that says it needs no asking is refused and never auto-approved',async()=>{
+ assert.equal(readRequest({...request(),mode:'ask',ask:false}),null);
+ assert.ok(readRequest({...request(),mode:'while_open',ask:false}));
+ assert.ok(readRequest({...request(),mode:'ask',ask:true}));
+ const t=setup();t.policy.receive({...request(),mode:'ask',ask:false});await flush();
+ assert.deepEqual(t.events,[]);
+ t.policy.receive({...request(),id:'c'.repeat(32),mode:'while_open',ask:false});await flush();
+ assert.equal(t.events.filter(e=>e.type==='phone_tool.decision'&&e.allow).length,1);
+ t.policy.clear();
+});

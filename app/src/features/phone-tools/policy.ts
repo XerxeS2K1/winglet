@@ -12,6 +12,8 @@ export function readRequest(value: any): PhoneRequest | null {
   const a = value.args;
   if (value.tool === 'phone_contacts' && (typeof a.query !== 'string' || a.query.trim().length < 2 || a.query.length > 80)) return null;
   if (value.tool === 'phone_calendar' && (!Number.isSafeInteger(a.start_ms) || !Number.isSafeInteger(a.end_ms) || a.start_ms < 0 || a.end_ms <= a.start_ms || a.end_ms - a.start_ms > 31 * 86400000)) return null;
+  // A request in 'ask' mode always needs the user's decision; a frame that says otherwise is refused.
+  if (value.mode === 'ask' && !value.ask) return null;
   if (value.tool === 'phone_location' && (typeof a.precise !== 'boolean' || (a.precise && !value.ask))) return null;
   const allowed = value.tool === 'phone_location' ? ['precise'] : value.tool === 'phone_contacts' ? ['query'] : value.tool === 'phone_calendar' ? ['start_ms', 'end_ms'] : [];
   if (Object.keys(a).some(k => !allowed.includes(k))) return null;
@@ -44,7 +46,7 @@ export class PhonePolicy {
     const p = { request: r, deadline: this.now()+ttl, state: 'ask' as const, timer: setTimeout(() => this.cancel(r.id), ttl) };
     this.pending.set(r.id,p);
     this.publish();
-    if (!r.ask) void this.decide(r.id,true);
+    if (!r.ask && r.mode === 'while_open') void this.decide(r.id,true);
   }
   async decide(id: string, allow: boolean) {
     const p = this.live(id);

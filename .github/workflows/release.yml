@@ -20,8 +20,10 @@ on:
         type: boolean
         default: false
 
+# Read-only by default: the jobs that build with the signing key cannot write to the repository.
+# Only the job that publishes asks for write access, below.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   checks:
@@ -236,6 +238,8 @@ jobs:
     if: github.ref_type == 'tag'
     needs: [checks, android, plugin]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

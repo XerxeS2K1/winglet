@@ -36,7 +36,7 @@ and tap you on the shoulder when they need you.
 > **Support:** this is a personal fork. It is shared as-is, with no promise of support or fixes. Issues and pull requests are welcome, but answers may be slow.
 
 > [!TIP]
-> **New in [v0.12.11](docs/releases/v0.12.11.md):** Expo updated to 57.0.34, which clears the high-rated dependency advisories found by a code scan. No change you should notice.
+> **New in [v0.12.12](docs/releases/v0.12.12.md):** Security fixes for the eight low-rated findings of a code scan: media links and access, parallel uploads, device names, phone-tool approval, bot removal, screen text and release permissions.
 > **Status:** this release's local integration notes, evidence and remaining gates are in [docs/APP_PLAN.md](docs/APP_PLAN.md).
 > Earlier releases added the battery question on Android and Hermes 0.23 support. Since v0.10.1: bot hand-offs show who is busy, what is queued and which chat asked; a strip warns when the model has fallen back; a second pet gallery, Codex Pets.
 

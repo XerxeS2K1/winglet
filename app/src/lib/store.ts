@@ -978,7 +978,10 @@ export const useApp = create<AppState>((set, get) => {
       // retirement marker for it, nor delete a page record a re-pairing writes under the same id.
       retirePending.delete(serverId);
       for (const key of [...prunePages]) if (key.startsWith(`replay:${serverId}:`)) prunePages.delete(key);
-      await cacheRemove(`replay:${serverId}`);
+      // The whole-state record by its exact key, then this bot's own namespace: a bare prefix would also take
+      // a sibling whose id starts with this one (`main` and `main2`).
+      await cacheDeleteStrict(`replay:${serverId}`).catch(() => {});
+      await cacheRemove(`replay:${serverId}:`);
       // This bot starts over if it is paired again in this launch: the checkpoint those refs describe is
       // gone, so the next save must write everything rather than diff against it; the launch-time sweep
       // is a launch job per bot and has to run for the new pairing, not stay marked as done; and a save
