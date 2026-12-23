@@ -51,20 +51,20 @@ async def test_a_new_chat_starts_read(client, hub):
 
 
 async def test_a_chat_with_history_from_before_the_feature_starts_read(tmp_path):
-    """Messages already in an old database add no reply position: nothing lights up after the update."""
+    """The real old-database check: a pre-feature chats table with a bot reply in it gains the columns at 0, so nothing
+    lights up after the update (the same file also proves the columns are added: test_the_columns_are_added...)."""
     import sqlite3
     path = tmp_path / "old.db"
-    first = Store(path)
-    first.ensure_chat("old", "Old")
-    first.add_message("old", "bot", "an old reply")
-    first.close()
     db = sqlite3.connect(path)
-    db.execute("UPDATE chats SET reply_pos = 0, read_pos = 0")  # what the migration leaves for existing rows
+    db.executescript("CREATE TABLE chats (id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'chat',"
+                     "created_at REAL NOT NULL, updated_at REAL NOT NULL, preview TEXT NOT NULL DEFAULT '');"
+                     "INSERT INTO chats (id, title, created_at, updated_at, preview) VALUES ('old', 'Old', 1, 1, 'an old reply');")
     db.commit(); db.close()
     store = Store(path)
     try:
         chat = store.get_chat("old")
         assert chat["reply_pos"] == 0 == chat["read_pos"]
+        assert chat["preview"] == "an old reply", "the old row survived the migration intact"
     finally:
         store.close()
 
@@ -154,7 +154,9 @@ async def test_marking_read_is_sent_to_a_live_socket_with_the_whole_chat(client,
     assert updates[-1]["chat"]["reply_pos"] == reply["position"]
 
 
-async def test_the_read_update_reaches_every_owner_device_but_not_a_member_who_cannot_see_the_chat(client, hub):
+async def test_the_visibility_rule_that_filters_the_read_update_per_device(client, hub):
+    """Rule only: owner devices see the chat update, a member who does not own the chat does not. This calls the
+    per-device filter directly; it does not open two sockets, so real two-device delivery is not tested here."""
     await pair(client, hub)
     other_owner, _t = hub.store.add_device("Browser", "web", role="owner", verified=True)
     member, _t2 = hub.store.add_device("Reader", "test", role="member", verified=True)

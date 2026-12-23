@@ -619,14 +619,24 @@ class Store:
             self._exec("DELETE FROM chat_branches WHERE chat_id = ?", (chat_id,))
             return self._exec("DELETE FROM chats WHERE id = ?", (chat_id,)) == 1
 
-    def note_reply(self, chat_id: str, position: int) -> bool:
-        """Record a finished bot reply at ``position``. Only moves forward; True when it moved."""
+    def note_reply(self, chat_id: str, position: int, *, rewrite: bool = False) -> bool:
+        """Record a finished bot reply at ``position``. Only moves forward; True when it moved.
+
+        ``rewrite`` is for a reply that fills an EARLIER row (a hand-off answer replaces its start-of-hand-off note,
+        which sits behind the bot's own later reply). The row is new to the reader, so a read mark at or past it
+        drops to just before it: the chat shows unread, and opening it reads up to the newest reply again.
+        """
         with self._lock:
-            before = self._one("SELECT reply_pos FROM chats WHERE id = ?", (chat_id,))
-            if before is None or position <= before["reply_pos"]:
+            before = self._one("SELECT reply_pos, read_pos FROM chats WHERE id = ?", (chat_id,))
+            if before is None:
                 return False
-            self._exec("UPDATE chats SET reply_pos = ? WHERE id = ?", (position, chat_id))
-            return True
+            if position > before["reply_pos"]:
+                self._exec("UPDATE chats SET reply_pos = ? WHERE id = ?", (position, chat_id))
+                return True
+            if rewrite and before["read_pos"] >= position:
+                self._exec("UPDATE chats SET read_pos = ? WHERE id = ?", (position - 1, chat_id))
+                return True
+            return False
 
     def mark_read(self, chat_id: str, position: int) -> Optional[bool]:
         """Readers have read up to ``position``: forward only, never past the newest reply.
@@ -753,7 +763,7 @@ class Store:
             else:
                 done = self.add_message(row["chat_id"], role, text, meta=meta, message_id=message_id)
             if done is not None and notify:
-                self.note_reply(row["chat_id"], done["position"])  # a notifying hand-off result is an unread reply
+                self.note_reply(row["chat_id"], done["position"], rewrite=True)  # a notifying hand-off result is an unread reply
             return done
 
     # -- messages ----------------------------------------------------------------
