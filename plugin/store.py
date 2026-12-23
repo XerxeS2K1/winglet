@@ -17,7 +17,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 PAIR_CODE_TTL_SECONDS = 10 * 60
 # Crockford-style alphabet: no 0/O/1/I/L so codes survive being read aloud or typed by hand.
@@ -749,8 +749,12 @@ class Store:
             role = "bot" if notify else "system"
             if self.get_message(message_id):
                 self._exec("UPDATE messages SET role=? WHERE id=?", (role, message_id))
-                return self.update_message(message_id, text, status="final", meta=meta)
-            return self.add_message(row["chat_id"], role, text, meta=meta, message_id=message_id)
+                done = self.update_message(message_id, text, status="final", meta=meta)
+            else:
+                done = self.add_message(row["chat_id"], role, text, meta=meta, message_id=message_id)
+            if done is not None and notify:
+                self.note_reply(row["chat_id"], done["position"])  # a notifying hand-off result is an unread reply
+            return done
 
     # -- messages ----------------------------------------------------------------
 
@@ -786,7 +790,7 @@ class Store:
                 self._touch_chat(current["chat_id"], text, meta)
             return {**current, "text": text, "status": status, "meta": json.loads(json.dumps(meta)), "updated_at": now}
 
-    def delete_message(self, message_id: str) -> Optional[Dict[str, Any]]:
+    def delete_message(self, message_id: str, is_reply: Optional[Callable[[Dict[str, Any]], bool]] = None) -> Optional[Dict[str, Any]]:
         with self.transaction():
             current = self.get_message(message_id)
             if current is not None:
@@ -794,6 +798,7 @@ class Store:
                            (message_id, current["chat_id"], _now()))
                 self._exec("UPDATE uploads SET message_id = NULL WHERE message_id = ?", (message_id,))
                 self._exec("DELETE FROM messages WHERE id = ?", (message_id,))
+                self._reply_deleted(current, is_reply)
                 latest = self._one("SELECT text FROM messages WHERE chat_id = ? "
                                    "AND COALESCE(json_extract(meta, '$.hidden'), 0) != 1 "
                                    "AND COALESCE(json_extract(meta, '$.picker.kind'), '') NOT IN ('model', 'choice') "
@@ -801,6 +806,25 @@ class Store:
                 self._exec("UPDATE chats SET preview = ? WHERE id = ?",
                            (preview_of(latest["text"]) if latest else "", current["chat_id"]))
             return current
+
+    def _reply_deleted(self, gone: Dict[str, Any], is_reply: Optional[Callable[[Dict[str, Any]], bool]]) -> None:
+        """The newest notifying reply was deleted: fall back to the one before it.
+
+        Positions are row ids, so the next reply can reuse the deleted number. Leaving the marks alone would hide that
+        reply as already read, so both marks come down, never leaving read_pos above reply_pos.
+        """
+        chat = self._one("SELECT reply_pos, read_pos FROM chats WHERE id = ?", (gone["chat_id"],))
+        if chat is None or chat["reply_pos"] != gone["position"]:
+            return
+        test = is_reply or (lambda m: m.get("role") == "bot" and m.get("status") == "final")
+        earlier = 0
+        for row in self._all("SELECT rowid AS position, * FROM messages WHERE chat_id = ? AND rowid < ? ORDER BY rowid DESC",
+                             (gone["chat_id"], gone["position"])):
+            if test(self._message(row)):
+                earlier = row["position"]
+                break
+        self._exec("UPDATE chats SET reply_pos = ?, read_pos = MIN(read_pos, ?) WHERE id = ?",
+                   (earlier, earlier, gone["chat_id"]))
 
     def deleted_message_ids(self, chat_id: str) -> List[str]:
         """Durable tombstones let a reconnect repair delete events the phone missed while offline."""

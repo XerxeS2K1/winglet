@@ -44,10 +44,29 @@ async def _read(client, auth, position, chat_id="general"):
     return await client.post(f"/api/chats/{chat_id}/read", json={"position": position}, headers=auth)
 
 
-async def test_a_new_chat_and_an_old_one_start_read(client, hub):
+async def test_a_new_chat_starts_read(client, hub):
     auth = await pair(client, hub)
     chat = await _chat(client, auth)
     assert chat["reply_pos"] == 0 and chat["read_pos"] == 0
+
+
+async def test_a_chat_with_history_from_before_the_feature_starts_read(tmp_path):
+    """Messages already in an old database add no reply position: nothing lights up after the update."""
+    import sqlite3
+    path = tmp_path / "old.db"
+    first = Store(path)
+    first.ensure_chat("old", "Old")
+    first.add_message("old", "bot", "an old reply")
+    first.close()
+    db = sqlite3.connect(path)
+    db.execute("UPDATE chats SET reply_pos = 0, read_pos = 0")  # what the migration leaves for existing rows
+    db.commit(); db.close()
+    store = Store(path)
+    try:
+        chat = store.get_chat("old")
+        assert chat["reply_pos"] == 0 == chat["read_pos"]
+    finally:
+        store.close()
 
 
 async def test_a_finished_bot_reply_makes_the_chat_unread_and_reading_clears_it(client, hub):
@@ -118,8 +137,7 @@ async def test_a_member_cannot_mark_a_chat_it_cannot_see(client, hub):
     assert (await _read(client, _bearer(token), 1, chat_id="no-such-chat")).status == 404
 
 
-async def test_marking_read_is_sent_to_the_other_devices(client, hub):
-    """Live sockets get the whole chat; a reconnecting device re-reads it from the chats table (event log keeps a reference)."""
+async def test_marking_read_is_sent_to_a_live_socket_with_the_whole_chat(client, hub):
     auth = await pair(client, hub)
     reply = await hub.post_message("general", "x")
     sent = []
@@ -136,6 +154,23 @@ async def test_marking_read_is_sent_to_the_other_devices(client, hub):
     assert updates[-1]["chat"]["reply_pos"] == reply["position"]
 
 
+async def test_the_read_update_reaches_every_owner_device_but_not_a_member_who_cannot_see_the_chat(client, hub):
+    await pair(client, hub)
+    other_owner, _t = hub.store.add_device("Browser", "web", role="owner", verified=True)
+    member, _t2 = hub.store.add_device("Reader", "test", role="member", verified=True)
+    event = {"type": "chat.update", "chat": {"id": "general", "bot": None, "owner_device": None}}
+    assert hub._event_visible(other_owner, event) is True
+    assert hub._event_visible(member, event) is False
+
+
+async def test_a_member_can_mark_read_in_their_own_chat(client, hub):
+    member, token = hub.store.add_device("Reader", "test", role="member", verified=True)
+    chat = hub.store.create_chat("Mine", owner_device=member["id"])
+    reply = await hub.post_message(chat["id"], "hi")
+    resp = await _read(client, _bearer(token), reply["position"], chat_id=chat["id"])
+    assert resp.status == 200 and (await resp.json())["chat"]["read_pos"] == reply["position"]
+
+
 async def test_the_columns_are_added_to_an_old_database(tmp_path):
     import sqlite3
     path = tmp_path / "old.db"
@@ -150,3 +185,59 @@ async def test_the_columns_are_added_to_an_old_database(tmp_path):
         assert chat["reply_pos"] == 0 and chat["read_pos"] == 0
     finally:
         store.close()
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_a_notifying_handoff_result_is_an_unread_reply(client, hub, failed):
+    await pair(client, hub)
+    hub.store.register_handoff("d1", "general", "default", "Helper", "do it", 60)
+    row = hub.store.finish_handoff("d1", "the answer", failed, notify=True)
+    assert row is not None and row["role"] == "bot"
+    assert hub.store.get_chat("general")["reply_pos"] == row["position"] > 0
+
+
+async def test_a_quiet_handoff_notice_is_not_unread(client, hub):
+    await pair(client, hub)
+    hub.store.register_handoff("d2", "general", "default", "Helper", "do it", 60)
+    hub.store.finish_handoff("d2", "x", False, notify=False)
+    assert hub.store.get_chat("general")["reply_pos"] == 0
+
+
+async def test_deleting_the_newest_reply_falls_back_to_the_one_before(client, hub):
+    auth = await pair(client, hub)
+    first = await hub.post_message("general", "one")
+    second = await hub.post_message("general", "two")
+    await _read(client, auth, first["position"])
+    assert await hub.delete_message(second["id"]) is True
+    chat = await _chat(client, auth)
+    assert chat["reply_pos"] == chat["read_pos"] == first["position"], "nothing is unread for a reply that is gone"
+
+
+async def test_a_reply_that_reuses_a_deleted_position_is_still_unread(client, hub):
+    """Positions are row ids: a regenerated reply lands on the number the deleted one had."""
+    auth = await pair(client, hub)
+    reply = await hub.post_message("general", "old answer")
+    await _read(client, auth, reply["position"])
+    await hub.delete_message(reply["id"])
+    again = await hub.post_message("general", "new answer")
+    assert again["position"] == reply["position"], "this test only means something if the number was reused"
+    chat = await _chat(client, auth)
+    assert chat["reply_pos"] == again["position"] > chat["read_pos"]
+
+
+async def test_deleting_the_newest_reply_keeps_an_older_unread_one_unread(client, hub):
+    auth = await pair(client, hub)
+    first = await hub.post_message("general", "one")
+    second = await hub.post_message("general", "two")
+    await hub.delete_message(second["id"])
+    chat = await _chat(client, auth)
+    assert chat["reply_pos"] == first["position"] > chat["read_pos"] == 0
+
+
+async def test_deleting_an_older_message_keeps_a_newer_reply_unread(client, hub):
+    auth = await pair(client, hub)
+    first = await hub.post_message("general", "one")
+    second = await hub.post_message("general", "two")
+    await hub.delete_message(first["id"])
+    chat = await _chat(client, auth)
+    assert chat["reply_pos"] == second["position"] > chat["read_pos"]

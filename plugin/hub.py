@@ -2587,7 +2587,7 @@ class Hub:
     async def delete_message(self, message_id: str) -> bool:
         files = self.store.message_uploads(message_id)
         gone = await self.publish(
-            lambda: self.store.delete_message(message_id),
+            lambda: self.store.delete_message(message_id, self._notifiable),
             lambda row: [{"type": "message.delete", "chat_id": row["chat_id"], "message_id": message_id},
                          {"type": "chat.update", "chat": _client_chat(cast(Dict[str, Any], self.store.get_chat(row["chat_id"])))}])
         if gone is None:
