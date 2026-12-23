@@ -166,7 +166,7 @@ ROUTE_POLICY = {
     "h_info": "public", "h_local_send": "public", "h_pair": "public", "h_ws": "public", "h_static": "public", "h_media": "public",
     "h_vapid": "public", "h_inbox_respond": "public", "h_server_key": "public", "h_address_check": "public",
     "h_me": "device", "h_connection": "device", "h_connection_status": "device", "h_unpair": "device", "h_chats": "device",
-    "h_chat_create": "device", "h_chat_rename": "device", "h_chat_delete": "device", "h_messages": "device",
+    "h_chat_create": "device", "h_chat_rename": "device", "h_chat_read": "device", "h_chat_delete": "device", "h_messages": "device",
     "h_chat_bypass_get": "owner", "h_chat_bypass_delete": "owner_signed",
     "h_message_send": "device", "h_upload": "device", "h_export": "device", "h_commands": "device",
     "h_push_prefs": "device", "h_push_prefs_put": "device", "h_shade_approvals": "device",
@@ -461,6 +461,7 @@ class Hub:
         r.add_get("/api/chats", self.h_chats)
         r.add_post("/api/chats", self.h_chat_create)
         r.add_patch("/api/chats/{chat_id}", self.h_chat_rename)
+        r.add_post("/api/chats/{chat_id}/read", self.h_chat_read)
         r.add_delete("/api/chats/{chat_id}", self.h_chat_delete)
         r.add_get("/api/chats/{chat_id}/approval-bypass", self.h_chat_bypass_get)
         r.add_delete("/api/chats/{chat_id}/approval-bypass", self.h_chat_bypass_delete)
@@ -1496,6 +1497,23 @@ class Hub:
             return _error(404, "no such chat")
         return _json({"chat": _client_chat(chat)})
 
+    async def h_chat_read(self, request: web.Request) -> web.Response:
+        """The reader has read this chat up to ``position``. One mark per chat, so every device sees it."""
+        device = self._require(request)
+        chat_id = request.match_info["chat_id"]
+        self._visible_chat(device, chat_id)
+        body = await self._body(request)
+        position = body.get("position")
+        if isinstance(position, bool) or not isinstance(position, int) or position < 0:
+            return _error(400, "position must be a whole number")
+        moved = await self.publish(
+            lambda: True if self.store.mark_read(chat_id, position) else None,
+            lambda _: {"type": "chat.update", "chat": _client_chat(cast(Dict[str, Any], self.store.get_chat(chat_id)))})
+        chat = self.store.get_chat(chat_id)
+        if chat is None:
+            return _error(404, "no such chat")
+        return _json({"chat": _client_chat(chat), "moved": bool(moved)})
+
     # -- naming chats from Hermes's own session title ------------------------------------------------
 
     def can_auto_title(self, chat_id: str) -> bool:
@@ -2529,8 +2547,14 @@ class Hub:
         """``existing_only``: refuse (None) unless the chat already exists. add_message would otherwise create it."""
         if not push:
             meta = {**(meta or {}), "notify": False}
+        def write() -> Optional[Dict[str, Any]]:
+            row = self.store.add_message(chat_id, role, text, status=status, meta=meta, existing_only=existing_only)
+            if row is not None and push and self._notifiable(row):
+                self.store.note_reply(chat_id, row["position"])
+            return row
+
         message = await self.publish(
-            lambda: self.store.add_message(chat_id, role, text, status=status, meta=meta, existing_only=existing_only),
+            write,
             lambda row: [{"type": "message.new", "chat_id": chat_id, "message": row},
                          {"type": "chat.update", "chat": _client_chat(cast(Dict[str, Any], self.store.get_chat(chat_id)))}])
         if message is None:
@@ -2541,9 +2565,19 @@ class Hub:
         return message
 
     async def edit_message(self, message_id: str, text: str, *, final: bool = False) -> Optional[Dict[str, Any]]:
-        message = await self.publish(
-            lambda: self.store.update_message(message_id, text, status="final" if final else "streaming"),
-            lambda row: {"type": "message.update", "chat_id": row["chat_id"], "message": row})
+        def write() -> Optional[Dict[str, Any]]:
+            row = self.store.update_message(message_id, text, status="final" if final else "streaming")
+            if row is not None and final and self._notifiable(row):
+                self.store.note_reply(row["chat_id"], row["position"])
+            return row
+
+        def events(row: Dict[str, Any]) -> Any:
+            update = {"type": "message.update", "chat_id": row["chat_id"], "message": row}
+            if not (final and self._notifiable(row)):
+                return update
+            return [update, {"type": "chat.update", "chat": _client_chat(cast(Dict[str, Any], self.store.get_chat(row["chat_id"])))}]
+
+        message = await self.publish(write, events)
         if message is None:
             return None
         if self._notifiable(message):

@@ -141,6 +141,10 @@ _MIGRATIONS = [
     ("chats", "owner_device", "TEXT"),
     # The Hermes profile (bot) a chat talks to; NULL is the main one this gateway runs as.
     ("chats", "bot", "TEXT"),
+    # Unread replies. reply_pos: position of the chat's newest finished bot reply that notifies (0: none);
+    # read_pos: how far the readers have read. Chats from before this existed have reply_pos 0, so they start read.
+    ("chats", "reply_pos", "INTEGER NOT NULL DEFAULT 0"),
+    ("chats", "read_pos", "INTEGER NOT NULL DEFAULT 0"),
     # When a message was deleted, so old tombstones can be dropped.
     ("message_deletions", "deleted_at", "REAL NOT NULL DEFAULT 0"),
     # Opt-in shade approvals, and a counter that invalidates tokens when the toggle changes.
@@ -614,6 +618,30 @@ class Store:
             self._exec("DELETE FROM uploads WHERE chat_id = ?", (chat_id,))
             self._exec("DELETE FROM chat_branches WHERE chat_id = ?", (chat_id,))
             return self._exec("DELETE FROM chats WHERE id = ?", (chat_id,)) == 1
+
+    def note_reply(self, chat_id: str, position: int) -> bool:
+        """Record a finished bot reply at ``position``. Only moves forward; True when it moved."""
+        with self._lock:
+            before = self._one("SELECT reply_pos FROM chats WHERE id = ?", (chat_id,))
+            if before is None or position <= before["reply_pos"]:
+                return False
+            self._exec("UPDATE chats SET reply_pos = ? WHERE id = ?", (position, chat_id))
+            return True
+
+    def mark_read(self, chat_id: str, position: int) -> Optional[bool]:
+        """Readers have read up to ``position``: forward only, never past the newest reply.
+
+        None for no such chat; True when the mark moved. Does not touch ``updated_at``, so the chat keeps its place.
+        """
+        with self._lock:
+            row = self._one("SELECT reply_pos, read_pos FROM chats WHERE id = ?", (chat_id,))
+            if row is None:
+                return None
+            target = min(position, row["reply_pos"])
+            if target <= row["read_pos"]:
+                return False
+            self._exec("UPDATE chats SET read_pos = ? WHERE id = ?", (target, chat_id))
+            return True
 
     def _touch_chat(self, chat_id: str, preview: str, meta: Optional[Dict[str, Any]] = None) -> None:
         # Model/thinking controls are recorded for sync, but opening settings is not conversation activity.
