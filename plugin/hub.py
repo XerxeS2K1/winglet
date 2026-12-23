@@ -4948,13 +4948,8 @@ class Hub:
 
     @staticmethod
     def _notifiable(message: Dict[str, Any]) -> bool:
-        from .message_policy import is_tool_progress
-        meta = message.get("meta") or {}
-        return (message.get("role") == "bot" and message.get("status") == "final"
-                and meta.get("notify") is not False
-                and not any(meta.get(k) for k in ("hidden", "picker", "activity", "status_key", "inbox_id", "routine"))
-                and (bool(meta.get("attachments")) or (bool((message.get("text") or "").strip())
-                                                       and not is_tool_progress(message.get("text") or ""))))
+        from .store import counts_as_reply
+        return counts_as_reply(message)
 
     def schedule_push(self, chat_id: str, message_id: str, *, final: bool) -> None:
         """Debounced per chat so a streamed reply produces one notification with the final text."""

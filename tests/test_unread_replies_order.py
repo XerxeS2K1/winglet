@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from plugin.hub import Hub
-from plugin.store import Store
+from plugin.store import Store, counts_as_reply
 
 
 @pytest.fixture
@@ -105,3 +105,55 @@ async def test_deleting_a_reply_broadcasts_the_lowered_marks(hub):
     updates = [e for e in sent if e["type"] == "chat.update"]
     assert updates, "devices are told the chat changed"
     assert updates[-1]["chat"]["reply_pos"] == first["position"]
+
+
+async def test_a_handoff_answer_broadcasts_the_lowered_mark_through_the_real_service(hub):
+    """The completion goes out through HandoffService.finish_failed: the chat.update it publishes carries the marks."""
+    store = hub.store
+    reply = _asked_then_answered_and_read(store)
+    sent = []
+    original = hub._deliver_in_order
+
+    async def spy(ticket, items):
+        sent.extend(event for event, _scope, _x in items)
+        return await original(ticket, items)
+
+    hub._deliver_in_order = spy
+    row = await hub.handoffs.finish_failed("d1", "it did not work")
+    assert row is not None
+    updates = [e for e in sent if e["type"] == "chat.update"]
+    assert updates, "devices are told the chat changed"
+    assert updates[-1]["chat"]["reply_pos"] == reply["position"]
+    assert updates[-1]["chat"]["read_pos"] < row["position"], "and the reader's mark is behind the new answer"
+
+
+def test_a_blank_handoff_answer_still_leaves_a_visible_notice_that_is_unread(store):
+    """The row holds a generic notice, never the answer, so a blank answer still tells the reader something."""
+    store.register_handoff("d1", "general", "default", "Helper", "do it", 60)
+    store.begin_handoff_notes("d1", "Me")
+    row = store.finish_handoff("d1", "   ", False, notify=True)
+    assert row is not None and row["text"].strip(), "the notice has text"
+    assert counts_as_reply(row)
+    assert _marks(store) == (row["position"], 0)
+
+
+def test_a_reply_cut_off_by_a_restart_becomes_unread(store):
+    streaming = store.add_message("general", "bot", "half an ans", status="streaming")
+    assert _marks(store) == (0, 0), "a streaming row is not a finished reply"
+    assert store.settle_interrupted_streams() == 1
+    assert _marks(store) == (streaming["position"], 0)
+
+
+def test_a_cut_off_stream_with_no_text_is_removed_and_not_unread(store):
+    store.add_message("general", "bot", "", status="streaming")
+    assert store.settle_interrupted_streams() == 1
+    assert _marks(store) == (0, 0)
+
+
+def test_push_and_unread_share_one_rule(hub):
+    import itertools
+    from plugin.store import counts_as_reply
+    metas = [{}, {"notify": False}, {"hidden": True}, {"picker": True}, {"attachments": [{"x": 1}]}, {"routine": True}]
+    for role, status, text, meta in itertools.product(("bot", "user", "system"), ("final", "streaming"), ("", "hi"), metas):
+        message = {"role": role, "status": status, "text": text, "meta": meta}
+        assert hub._notifiable(message) is counts_as_reply(message), message

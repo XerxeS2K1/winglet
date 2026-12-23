@@ -214,6 +214,21 @@ def normalize_code(code: str) -> str:
     return "".join(ch for ch in (code or "").upper() if ch.isalnum())
 
 
+
+def counts_as_reply(message: Dict[str, Any]) -> bool:
+    """The one rule for "this bot row is a reply the reader should be told about".
+
+    Push notifications and the unread marks both use it (hub._notifiable delegates here), so the two can never drift.
+    """
+    from .message_policy import is_tool_progress
+    meta = message.get("meta") or {}
+    text = message.get("text") or ""
+    return (message.get("role") == "bot" and message.get("status") == "final"
+            and meta.get("notify") is not False
+            and not any(meta.get(k) for k in ("hidden", "picker", "activity", "status_key", "inbox_id", "routine"))
+            and (bool(meta.get("attachments")) or (bool(text.strip()) and not is_tool_progress(text))))
+
+
 class Store:
     def __init__(self, path: Path | str):
         self.path = str(path)
@@ -762,8 +777,8 @@ class Store:
                 done = self.update_message(message_id, text, status="final", meta=meta)
             else:
                 done = self.add_message(row["chat_id"], role, text, meta=meta, message_id=message_id)
-            if done is not None and notify:
-                self.note_reply(row["chat_id"], done["position"], rewrite=True)  # a notifying hand-off result is an unread reply
+            if done is not None and notify and counts_as_reply(done):
+                self.note_reply(row["chat_id"], done["position"], rewrite=True)  # a hand-off answer is an unread reply
             return done
 
     # -- messages ----------------------------------------------------------------
@@ -853,7 +868,11 @@ class Store:
         settled = 0
         for row in self._all("SELECT id, text FROM messages WHERE status = 'streaming'"):
             if (row["text"] or "").strip():
-                self.update_message(row["id"], row["text"], status="final")
+                done = self.update_message(row["id"], row["text"], status="final")
+                if done is not None and counts_as_reply(done):
+                    # What it had is now a finished reply. Nothing is connected at start-up, so no event: a device
+                    # that connects later reads the chat (with its marks) from the table.
+                    self.note_reply(done["chat_id"], done["position"])
             else:
                 self.delete_message(row["id"])
             settled += 1
