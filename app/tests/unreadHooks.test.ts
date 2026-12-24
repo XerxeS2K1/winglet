@@ -888,3 +888,17 @@ test('useUnread.ts and the files it follows use nothing native, and do not impor
   const direct = [...readFileSync(join(SRC, 'useUnread.ts'), 'utf8').matchAll(/from '([^']+)'/g)].map((m) => m[1]).sort();
   assert.deepEqual(direct, ['./api', './chatOrganization', './prefs', './pushPrefs', './readMark', './store', './types', './unread', 'react']);
 });
+
+test('the Reports chat has no row in any list, so its restart notices never add to the count or the badge', async () => {
+  const r = rig();
+  await r.start([
+    { id: 'a', kind: 'chat', title: 'A', reply_pos: 5, read_pos: 3 },
+    { id: 'home', kind: 'home', title: 'Updates', reply_pos: 18537, read_pos: 0 },
+  ]);
+  r.mount();
+  await r.advance(0);
+  await r.h.tick();
+  assert.equal(r.render(() => r.hooks.useUnreadTotal()), 1, 'only the chat that has a row counts');
+  assert.equal(r.render(() => r.hooks.useUnreadOf())(r.state().servers[0], r.chatOf('home')), false);
+  r.unmount();
+});

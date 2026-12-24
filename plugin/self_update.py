@@ -391,8 +391,11 @@ def set_auto_update(store, enabled: bool) -> bool:
 def gate_reason(*, enabled: bool, release: Optional[dict], current_version: str,
                 running_hermes: str, idle: bool, asset_ok: bool, manifest_ok: bool,
                 attempted_release: bool, failed_at: Optional[float], now: float,
-                attempt_count: int = 0) -> Optional[str]:
+                attempt_count: int = 0, paired_app_version: Optional[str] = None) -> Optional[str]:
     """The first gate that refuses, or None when every gate allows the update.
+
+    ``paired_app_version`` is the newest app version an owner's phone has reported.  The app and this plugin are
+    a pair, so a minor bump within 0.x is allowed once such a phone already runs that version.
 
     The order is the design's order.  Pure function: the caller supplies the
     results of the checks that need I/O (the GitHub asset and the zip manifest).
@@ -402,7 +405,7 @@ def gate_reason(*, enabled: bool, release: Optional[dict], current_version: str,
     version = (release or {}).get("version")
     if not release or not _newer(version, current_version):
         return "newer"
-    if not _same_major(version, current_version):
+    if not _same_major(version, current_version) and not _app_runs(version, current_version, paired_app_version):
         return "major"
     if not idle:
         return "busy"
@@ -417,6 +420,12 @@ def gate_reason(*, enabled: bool, release: Optional[dict], current_version: str,
     if failed_at is not None and now - failed_at < RETRY_AFTER_FAILURE_SECONDS:
         return "retry"
     return None
+
+
+def _app_runs(candidate, current, app) -> bool:
+    """True when an owner's app is at least ``candidate`` and the release stays within the running major."""
+    a, b, c = _version(candidate), _version(current), _version(app)
+    return a is not None and b is not None and c is not None and a[0] == b[0] == c[0] and c >= a
 
 
 def _version(text) -> Optional[Tuple[int, int, int]]:

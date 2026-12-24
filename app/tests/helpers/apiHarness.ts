@@ -5,10 +5,11 @@ import ts from 'typescript';
 /** Loads `src/lib/api.ts` with its imports stubbed and a recording fake `fetch`. No real network. */
 export const FP = 'f'.repeat(22);
 
-export function apiHarness() {
+export function apiHarness(opts: { appVersion?: string } = { appVersion: '0.0.0-test' }) {
   const calls: any[] = [], storage: any[] = [], exports: any = {};
   const modules: any = {
     'react-native': { Platform: { OS: 'web' } },
+    'expo-constants': { __esModule: true, default: { expoConfig: { version: opts.appVersion } } },
     'expo/fetch': { fetch: async (url: string, init: any) => {
       calls.push({ url, ...init });
       const data = url.endsWith('/api/info') ? { app: 'winglet', server_id: 's', version: '1' }

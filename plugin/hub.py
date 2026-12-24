@@ -50,7 +50,7 @@ from .store import ROLES, Store, new_id
 
 logger = logging.getLogger(__name__)
 
-VERSION = "0.13.0"
+VERSION = "0.13.1"
 # Wire protocol: bumped only for breaking changes. The app compares these to its own and asks for
 # whichever side is out of date to be updated.
 PROTOCOL = 2
@@ -842,7 +842,8 @@ class Hub:
                 running_hermes=self.hermes_version() or "", idle=idle,
                 asset_ok=True, manifest_ok=True,
                 attempted_release=version in attempts["permanent"],
-                failed_at=failed_at, now=now, attempt_count=attempt_count)
+                failed_at=failed_at, now=now, attempt_count=attempt_count,
+                paired_app_version=self.store.owner_app_version())
             if early:
                 self._self_update_refused(version, early)
                 return
@@ -860,7 +861,8 @@ class Hub:
                 running_hermes=self.hermes_version() or "", idle=idle,
                 asset_ok=True, manifest_ok=manifest_ok,
                 attempted_release=version in attempts["permanent"],
-                failed_at=failed_at, now=now, attempt_count=attempt_count)
+                failed_at=failed_at, now=now, attempt_count=attempt_count,
+                paired_app_version=self.store.owner_app_version())
             if late:
                 if late == "manifest":
                     self._record_pre_swap_failure(version)
@@ -1005,6 +1007,9 @@ class Hub:
             return _error(401, "not paired")
         if level in ("owner", "owner_signed") and device["role"] != "owner":
             return _error(403, "Only an owner can do that.")
+        reported = request.headers.get("X-Winglet-App", "")
+        if reported and device["app_version"] != reported:
+            self.store.set_app_version(device["id"], reported)
         bot, problem = self._requested_bot(request, device)
         if problem is not None:
             return problem

@@ -1,3 +1,4 @@
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import { fetch } from 'expo/fetch';
 import { addressConfirmed, checkServerKey, newSigningKey, seal, signedHeaders, type ServerKeyInfo } from './crypto';
@@ -76,6 +77,9 @@ type RequestOptions = RequestInit & { token?: string; timeoutMs?: number; retryO
 
 async function requestOnce<T>(url: string, init: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
+  // The server learns which app it is paired with, so its plugin can follow this app's version.
+  const appVersion = Constants?.expoConfig?.version;
+  if (appVersion) headers['X-Winglet-App'] = appVersion;
   if (init.body && !(typeof FormData !== 'undefined' && init.body instanceof FormData)) headers['Content-Type'] = 'application/json';
   if (init.token) headers.Authorization = `Bearer ${init.token}`;
   let resp: Response;
