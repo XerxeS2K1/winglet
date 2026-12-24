@@ -5,6 +5,11 @@ export function sidebarDrawerWidth(width: number): number {
   return Math.min(340, width * 0.72);
 }
 
+/** Whether the slide-over drawer hides the chat. It is the only thing that does: the pinned sidebar and the rail sit beside it, and the lock has its own flag. */
+export function drawerCovers(opened: boolean, locked: boolean): boolean {
+  return opened && !locked;
+}
+
 export function navigationWidth(width: number, mode: 'auto' | 'drawer' | 'pinned' = 'auto'): number {
   if (mode === 'drawer') return 0;
   if (width >= 1100) return 280;

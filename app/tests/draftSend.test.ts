@@ -42,7 +42,7 @@ function harness() {
     './messages': load('lib/messages'),
     './streamBuffer': load('lib/streamBuffer'),
     './perf': { PERF_ON: false }, './storage': {}, './verify': {}, './network': {}, './authCheck': {},
-    '../features/encrypted-push/native': {}, './handledNotifications': load('lib/handledNotifications'),
+    '../features/encrypted-push/native': {}, './handledNotifications': load('lib/handledNotifications'), './unread': load('lib/unread'),
     '../features/execution/model': load('features/execution/model'),
     '../features/projects/logic': load('features/projects/logic'),
   });

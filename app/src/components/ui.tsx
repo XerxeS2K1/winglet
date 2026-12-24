@@ -126,13 +126,13 @@ export function IconButton({ children, onPress, label, style, variant = 'plain',
   );
 }
 
-export function Badge({ count, style, dot }: { count: number; style?: StyleProp<ViewStyle>; dot?: boolean }) {
+export function Badge({ count, style, dot, noun = 'waiting' }: { count: number; style?: StyleProp<ViewStyle>; dot?: boolean; noun?: string }) {
   const s = useStyles();
   const t = useTheme();
   if (!count) return null;
   if (dot) return <View style={[s.dot, { backgroundColor: t.colors.danger }, style]} />;
   return (
-    <View style={[s.badge, style]} accessibilityLabel={`${count} waiting`}>
+    <View style={[s.badge, style]} accessibilityLabel={`${count} ${noun}`}>
       <Text style={s.badgeText}>{count > 99 ? '99+' : count}</Text>
     </View>
   );

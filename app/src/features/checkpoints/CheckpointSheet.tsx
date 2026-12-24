@@ -8,6 +8,7 @@ import { ApiError } from '../../lib/api';
 import { useLock } from '../../lib/appLock';
 import { haptic } from '../../lib/haptics';
 import { useReducedMotion } from '../../lib/motion';
+import { useCoversChat } from '../../lib/useCover';
 import { makeStyles, useTheme } from '../../lib/themeContext';
 import type { Server } from '../../lib/types';
 import { previewCheckpoint, restoreCheckpoint } from './api';
@@ -42,6 +43,7 @@ export function CheckpointSheet({ server, checkpoint, visible, online, busy, onC
   const wide = width >= 900;
   const reduced = useReducedMotion();
   const locked = useLock((st) => st.locked);
+  useCoversChat(visible, 'sheet');
   // Kept while the modal fades out, so the heading and its content don't vanish mid-close.
   const [shown, setShown] = useState<CheckpointSummary | null>(checkpoint);
   useEffect(() => { if (checkpoint) setShown(checkpoint); }, [checkpoint]);

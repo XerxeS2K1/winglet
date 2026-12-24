@@ -237,6 +237,8 @@ def ask_bot(args: dict, **_: Any) -> str:
             except Exception:
                 logger.debug("[winglet] failed hand-off note could not be published", exc_info=True)
                 with contextlib.suppress(Exception):
+                    # Last resort when the hub could not publish: the row and the unread marks are still written, but
+                    # live devices are not told until their next snapshot (hello) reads the chat again.
                     origin[0].store.finish_handoff(delivery_id, reason, True)
         # find_canonical_live_owner raises ValueError when the authority isn't ready;
         # await_delivery may time out (returns a pending record, not an exception).

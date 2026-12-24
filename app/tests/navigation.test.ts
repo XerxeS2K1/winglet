@@ -9,7 +9,7 @@ const exports: any = {};
 vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/navigation.ts', import.meta.url), 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { exports, require: () => ({ chatKey }) });
-const { navigationWidth, sidebarChats, sidebarDrawerWidth } = exports;
+const { navigationWidth, sidebarChats, sidebarDrawerWidth, drawerCovers } = exports;
 
 test('mobile drawer occupies 72 percent and leaves an outside tap target, with a desktop width cap', () => {
   assert.equal(sidebarDrawerWidth(390), 390 * 0.72);
@@ -53,6 +53,7 @@ test('sidebar search finds unsent text and attachments only in their own bot and
 
 test('locking immediately removes the drawer and pinned history, even through a stale open callback', () => {
   let locked = false;
+  let lockPassed = false;
   let changes = 0;
   const jsx = (type: any, props: any) => ({ type, props });
   const modules: Record<string, any> = {
@@ -64,7 +65,9 @@ test('locking immediately removes the drawer and pinned history, even through a 
     '../lib/prefs': { usePrefs: (select: any) => select({ prefs: { sidebar: 'auto' } }) },
     '../lib/appLock': { useLock: Object.assign((select: any) => select({ locked }), { getState: () => ({ locked }) }) },
     '../lib/store': { useApp: (select: any) => select({ servers: [{}] }) },
-    '../lib/navigation': { navigationWidth },
+    '../lib/navigation': { navigationWidth, drawerCovers },
+    // The hook's behaviour is run for real in unreadHooks.test.ts; here it only has to be given the app lock.
+    '../lib/useUnread': { useReadMarks: (lock: any) => { lockPassed = lock?.getState === undefined ? lockPassed : true; }, useUnreadOf: () => () => false, useUnreadTotal: () => 0 },
     '../lib/themeContext': { makeStyles: () => () => ({}), useTheme: () => ({ colors: { bg: '#000' } }) },
   };
   const result: any = {};
@@ -72,6 +75,7 @@ test('locking immediately removes the drawer and pinned history, even through a 
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
   }).outputText, { exports: result, require: (name: string) => modules[name] ?? {} });
   const unlocked = result.AppNavigation({ children: 'chat' });
+  assert.equal(lockPassed, true, 'useReadMarks is given the app lock so reading stops behind it');
   assert.equal(unlocked.props.value.reserved, 280);
   assert.ok(unlocked.props.children.props.children[0]);
   assert.ok(unlocked.props.children.props.children[2]);
@@ -119,4 +123,48 @@ test('drawer dismissal never waits for an animation callback and Android Back is
   cleanups.forEach((fn) => fn?.());
   assert.equal(removed, true);
   assert.equal(result.SidebarDrawer({ visible: false, onClose: () => closes++ }), null);
+});
+
+test('only the open slide-over drawer covers the chat: not the pinned sidebar, not a closed drawer, not behind the lock', () => {
+  assert.equal(drawerCovers(true, false), true);
+  assert.equal(drawerCovers(false, false), false);
+  assert.equal(drawerCovers(true, true), false, 'the lock has its own flag and takes the drawer away');
+});
+
+// AppNavigation itself is run with a stand-in for React: its effects run, and only the store call is watched.
+// Not run here: a real render, the drawer animation, or a device.
+test('AppNavigation tells the store when the drawer opens and closes; the wide pinned sidebar never sets it', () => {
+  const jsx = (type: any, props: any) => ({ type, props });
+  function run(width: number, opened: boolean, locked = false) {
+    const calls: string[] = [];
+    const effects: Array<() => any> = [];
+    const modules: Record<string, any> = {
+      react: { createContext: () => ({ Provider: 'Provider' }), memo: (component: any) => component, useCallback: (fn: any) => fn, useMemo: (fn: any) => fn(),
+        useEffect: (fn: () => any) => effects.push(fn), useState: (initial: any) => [typeof initial === 'boolean' ? opened : initial, () => {}] },
+      'react/jsx-runtime': { jsx, jsxs: jsx },
+      'react-native': { View: 'View', Platform: { OS: 'android' }, useWindowDimensions: () => ({ width }), Keyboard: { dismiss: () => {} } },
+      'expo-router': { usePathname: () => '/' },
+      '../lib/prefs': { usePrefs: (select: any) => select({ prefs: { sidebar: 'auto' } }) },
+      '../lib/appLock': { useLock: Object.assign((select: any) => select({ locked }), { getState: () => ({ locked }) }) },
+      '../lib/store': { useApp: Object.assign((select: any) => select({ servers: [{}] }), { getState: () => ({ cover: (reason: string) => { calls.push(`cover ${reason}`); return () => { calls.push(`release ${reason}`); }; } }) }) },
+      '../lib/navigation': { navigationWidth, drawerCovers },
+      '../lib/useUnread': { useReadMarks: () => {}, useUnreadOf: () => () => false, useUnreadTotal: () => 0 },
+      '../lib/themeContext': { makeStyles: () => () => ({}), useTheme: () => ({ colors: { bg: '#000' } }) },
+    };
+    const result: any = {};
+    vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/AppNavigation.tsx', import.meta.url), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText, { exports: result, require: (name: string) => modules[name] ?? {} });
+    result.AppNavigation({ children: 'chat' });
+    const cleanups = effects.map((fn) => fn()).filter((c) => typeof c === 'function');
+    return { calls, cleanups };
+  }
+  const closed = run(390, false);
+  assert.deepEqual(closed.calls, [], 'a closed drawer covers nothing');
+  const open = run(390, true);
+  assert.deepEqual(open.calls, ['cover drawer'], 'the open drawer covers the chat');
+  open.cleanups.forEach((fn: any) => fn());
+  assert.deepEqual(open.calls, ['cover drawer', 'release drawer'], 'unmounting the shell releases it');
+  assert.deepEqual(run(1200, false).calls, [], 'the always-visible wide sidebar leaves the chat uncovered');
+  assert.deepEqual(run(390, true, true).calls, [], 'behind the lock the drawer does not count');
 });

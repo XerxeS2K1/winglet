@@ -11,10 +11,11 @@ import { chatKey } from '../lib/chatOrganization';
 import { chatActivity, chatActivityLabel, draftPreview, matchesChatFilter, type ChatFilter } from '../lib/chatActivity';
 import { haptic } from '../lib/haptics';
 import { spring, useReducedMotion } from '../lib/motion';
-import { navigationWidth, sidebarChats, sidebarDrawerWidth } from '../lib/navigation';
+import { drawerCovers, navigationWidth, sidebarChats, sidebarDrawerWidth } from '../lib/navigation';
 import { usePrefs } from '../lib/prefs';
 import { homeChat, isOwner, useApp } from '../lib/store';
 import { useActivityClock } from '../lib/useActivityClock';
+import { useReadMarks, useUnreadOf, useUnreadTotal } from '../lib/useUnread';
 import { makeStyles, useTheme } from '../lib/themeContext';
 import type { Chat, Server } from '../lib/types';
 import { ChatMenu } from './ChatMenu';
@@ -41,6 +42,7 @@ export function useContentWidth() { return useWindowDimensions().width - useAppN
 /** One navigation shell for the landing chat, conversations and every settings screen. */
 export function AppNavigation({ children }: { children: ReactNode }) {
   const t = useTheme();
+  useReadMarks(useLock);
   const { width } = useWindowDimensions();
   const mode = usePrefs((s) => s.prefs.sidebar);
   const paired = useApp((s) => s.servers.length > 0);
@@ -61,6 +63,9 @@ export function AppNavigation({ children }: { children: ReactNode }) {
   const value = useMemo(() => ({ open, close, home, homeRevision, reserved }), [open, close, home, homeRevision, reserved]);
   useEffect(close, [pathname, mode, close]);
   useEffect(() => { if (locked) close(); }, [locked, close]);
+  // The open drawer hides the chat without blurring it: nothing is read behind it. The pinned wide sidebar sits beside the chat and covers nothing.
+  const covers = drawerCovers(opened, locked);
+  useEffect(() => (covers ? useApp.getState().cover('drawer') : undefined), [covers]);
   useEffect(() => {
     if (Platform.OS !== 'web' || !opened) return;
     const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
@@ -80,8 +85,14 @@ export function NavigationToggle() {
   const t = useTheme();
   const nav = useAppNavigation();
   const pinned = nav.reserved >= 280;
-  return <IconButton label={pinned ? 'Collapse sidebar' : 'Open sidebar'} onPress={pinned ? () => usePrefs.getState().update({ sidebar: 'drawer' }) : nav.open}>
-    {pinned ? <PanelLeft size={22} color={t.colors.text} /> : <MenuMark size={24} color={t.colors.text} />}
+  // With the sidebar pinned the list itself is on screen, so only the closed menu carries the count.
+  const unread = useUnreadTotal();
+  const count = pinned ? 0 : unread;
+  return <IconButton label={pinned ? 'Collapse sidebar' : count ? `Open sidebar, ${count} unread` : 'Open sidebar'} onPress={pinned ? () => usePrefs.getState().update({ sidebar: 'drawer' }) : nav.open}>
+    <View>
+      {pinned ? <PanelLeft size={22} color={t.colors.text} /> : <MenuMark size={24} color={t.colors.text} />}
+      <Badge count={count} noun="unread" style={{ position: 'absolute', top: -7, right: -9 }} />
+    </View>
   </IconButton>;
 }
 
@@ -166,6 +177,7 @@ function Sidebar({ onClose, drawer = false }: { onClose: () => void; drawer?: bo
   const drafts = useApp((st) => st.drafts);
   const draftFiles = useApp((st) => st.draftFiles);
   const replyTo = useApp((st) => st.replyTo);
+  const unreadOf = useUnreadOf();
   const network = useApp((st) => st.network);
   const now = useActivityClock(typing);
   const [menu, setMenu] = useState<{ server: Server; chat: Chat } | null>(null);
@@ -252,10 +264,11 @@ function Sidebar({ onClose, drawer = false }: { onClose: () => void; drawer?: bo
         const title = home ? bot.bot.title : chat.title;
         const draft = draftPreview(drafts[`${bot.id}:${chat.id}`], draftFiles[`${bot.id}:${chat.id}`], !!replyTo[`${bot.id}:${chat.id}`]);
         const status = chatActivityLabel(state);
-        const label = `${home ? `${bot.bot.title} main chat` : chat.title}${multiBot && !home ? `, ${bot.bot.title}` : ''}${pinned ? ', pinned' : ''}${status ? `, ${status}` : ''}${draft ? `, ${draft}` : ''}`;
+        const unread = unreadOf(bot, chat);
+        const label = `${home ? `${bot.bot.title} main chat` : chat.title}${multiBot && !home ? `, ${bot.bot.title}` : ''}${pinned ? ', pinned' : ''}${unread ? ', unread' : ''}${status ? `, ${status}` : ''}${draft ? `, ${draft}` : ''}`;
         return <View key={chatKey(bot.id, chat.id)}>
           {group && !query ? <Text style={s.section} accessibilityRole="header">{filter === 'running' ? 'Running' : filter === 'needs-you' ? 'Needs you' : pinned ? 'Pinned' : 'Recent'}</Text> : null}
-          <SidebarChatRow bot={bot} chat={chat} title={title} label={label} pinned={pinned} active={active} showFace={multiBot}
+          <SidebarChatRow bot={bot} chat={chat} title={title} label={label} pinned={pinned} active={active} unread={unread} showFace={multiBot}
             detail={draft ?? status} tone={draft ? 'draft' : state.pending ? 'pending' : 'running'}
             onOpen={openChat} onMenu={openMenu} />
         </View>;
@@ -282,8 +295,8 @@ function Sidebar({ onClose, drawer = false }: { onClose: () => void; drawer?: bo
 }
 
 /** One conversation in the sidebar: title and time, a line of status or draft only when there is one. */
-const SidebarChatRow = memo(function SidebarChatRow({ bot, chat, title, label, pinned, active, showFace, detail, tone, onOpen, onMenu }: {
-  bot: Server; chat: Chat; title: string; label: string; pinned: boolean; active: boolean; showFace: boolean;
+const SidebarChatRow = memo(function SidebarChatRow({ bot, chat, title, label, pinned, active, unread, showFace, detail, tone, onOpen, onMenu }: {
+  bot: Server; chat: Chat; title: string; label: string; pinned: boolean; active: boolean; unread: boolean; showFace: boolean;
   detail: string | null; tone: RowTone;
   onOpen: (bot: Server, chat: Chat) => void; onMenu: (bot: Server, chat: Chat) => void;
 }) {
@@ -302,7 +315,8 @@ const SidebarChatRow = memo(function SidebarChatRow({ bot, chat, title, label, p
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={s.chatTop}>
           {pinned ? <Pin size={12} color={t.colors.textTertiary} /> : null}
-          <Text style={[s.chatTitle, active && { color: t.colors.text }]} numberOfLines={1}>{title}</Text>
+          {unread ? <View style={[s.dot, { backgroundColor: t.colors.accent }]} /> : null}
+          <Text style={[s.chatTitle, active && { color: t.colors.text }, unread && s.unreadTitle]} numberOfLines={1}>{title}</Text>
           <Text style={[s.chatTime, HOVER && showMore && { opacity: 0 }]}>{ago(chat.updated_at)}</Text>
         </View>
         {detail ? <Text numberOfLines={1} style={[s.chatDetail, { color }]}>{detail}</Text> : null}
@@ -323,6 +337,7 @@ function NavigationRail() {
   const nav = useAppNavigation();
   const pathname = usePathname();
   const count = useApp((st) => Object.values(st.runtime).reduce((n, rt) => n + (rt?.pending ?? 0), 0));
+  const unread = useUnreadTotal();
   const item = (label: string, Icon: ComponentType<{ size?: number; color?: string }>, path?: string, action?: () => void) => {
     const active = path === '/' ? pathname === '/' || pathname.startsWith('/chat/') : !!path && pathname === path;
     return <View key={label} style={s.railSlot}>
@@ -331,6 +346,7 @@ function NavigationRail() {
           (pressed || hovered) && !active && s.rowHover]}>
         <Icon size={20} color={active ? t.colors.text : t.colors.textSecondary} />
         {path === '/inbox' ? <Badge count={count} style={{ position: 'absolute', right: -2, top: -3 }} /> : null}
+        {label === 'Open sidebar' ? <Badge count={unread} noun="unread" style={{ position: 'absolute', right: -2, top: -3 }} /> : null}
       </Tap>
     </View>;
   };
@@ -371,6 +387,7 @@ const useStyles = makeStyles((t) => ({
   chatRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 40, paddingVertical: 8, paddingHorizontal: 10, borderRadius: t.radius.md },
   chatTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   chatTitle: { ...t.type.callout, color: t.colors.text, flex: 1, minWidth: 0 },
+  unreadTitle: { fontFamily: t.fonts.semibold },
   chatTime: { ...t.type.caption, fontFamily: t.fonts.regular, color: t.colors.textTertiary },
   chatDetail: { ...t.type.caption, fontFamily: t.fonts.regular, marginTop: 1 },
   rowMore: { position: 'absolute', right: 4, top: 0, bottom: 0, justifyContent: 'center' },

@@ -17,7 +17,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 PAIR_CODE_TTL_SECONDS = 10 * 60
 # Crockford-style alphabet: no 0/O/1/I/L so codes survive being read aloud or typed by hand.
@@ -141,6 +141,10 @@ _MIGRATIONS = [
     ("chats", "owner_device", "TEXT"),
     # The Hermes profile (bot) a chat talks to; NULL is the main one this gateway runs as.
     ("chats", "bot", "TEXT"),
+    # Unread replies. reply_pos: position of the chat's newest finished bot reply that notifies (0: none);
+    # read_pos: how far the readers have read. Chats from before this existed have reply_pos 0, so they start read.
+    ("chats", "reply_pos", "INTEGER NOT NULL DEFAULT 0"),
+    ("chats", "read_pos", "INTEGER NOT NULL DEFAULT 0"),
     # When a message was deleted, so old tombstones can be dropped.
     ("message_deletions", "deleted_at", "REAL NOT NULL DEFAULT 0"),
     # Opt-in shade approvals, and a counter that invalidates tokens when the toggle changes.
@@ -208,6 +212,21 @@ def new_id() -> str:
 def normalize_code(code: str) -> str:
     """Pairing codes are case-insensitive and may be typed with dashes or spaces."""
     return "".join(ch for ch in (code or "").upper() if ch.isalnum())
+
+
+
+def counts_as_reply(message: Dict[str, Any]) -> bool:
+    """The one rule for "this bot row is a reply the reader should be told about".
+
+    Push notifications and the unread marks both use it (hub._notifiable delegates here), so the two can never drift.
+    """
+    from .message_policy import is_tool_progress
+    meta = message.get("meta") or {}
+    text = message.get("text") or ""
+    return (message.get("role") == "bot" and message.get("status") == "final"
+            and meta.get("notify") is not False
+            and not any(meta.get(k) for k in ("hidden", "picker", "activity", "status_key", "inbox_id", "routine"))
+            and (bool(meta.get("attachments")) or (bool(text.strip()) and not is_tool_progress(text))))
 
 
 class Store:
@@ -615,6 +634,40 @@ class Store:
             self._exec("DELETE FROM chat_branches WHERE chat_id = ?", (chat_id,))
             return self._exec("DELETE FROM chats WHERE id = ?", (chat_id,)) == 1
 
+    def note_reply(self, chat_id: str, position: int, *, rewrite: bool = False) -> bool:
+        """Record a finished bot reply at ``position``. Only moves forward; True when it moved.
+
+        ``rewrite`` is for a reply that fills an EARLIER row (a hand-off answer replaces its start-of-hand-off note,
+        which sits behind the bot's own later reply). The row is new to the reader, so a read mark at or past it
+        drops to just before it: the chat shows unread, and opening it reads up to the newest reply again.
+        """
+        with self._lock:
+            before = self._one("SELECT reply_pos, read_pos FROM chats WHERE id = ?", (chat_id,))
+            if before is None:
+                return False
+            if position > before["reply_pos"]:
+                self._exec("UPDATE chats SET reply_pos = ? WHERE id = ?", (position, chat_id))
+                return True
+            if rewrite and before["read_pos"] >= position:
+                self._exec("UPDATE chats SET read_pos = ? WHERE id = ?", (position - 1, chat_id))
+                return True
+            return False
+
+    def mark_read(self, chat_id: str, position: int) -> Optional[bool]:
+        """Readers have read up to ``position``: forward only, never past the newest reply.
+
+        None for no such chat; True when the mark moved. Does not touch ``updated_at``, so the chat keeps its place.
+        """
+        with self._lock:
+            row = self._one("SELECT reply_pos, read_pos FROM chats WHERE id = ?", (chat_id,))
+            if row is None:
+                return None
+            target = min(position, row["reply_pos"])
+            if target <= row["read_pos"]:
+                return False
+            self._exec("UPDATE chats SET read_pos = ? WHERE id = ?", (target, chat_id))
+            return True
+
     def _touch_chat(self, chat_id: str, preview: str, meta: Optional[Dict[str, Any]] = None) -> None:
         # Model/thinking controls are recorded for sync, but opening settings is not conversation activity.
         meta = meta or {}
@@ -721,8 +774,12 @@ class Store:
             role = "bot" if notify else "system"
             if self.get_message(message_id):
                 self._exec("UPDATE messages SET role=? WHERE id=?", (role, message_id))
-                return self.update_message(message_id, text, status="final", meta=meta)
-            return self.add_message(row["chat_id"], role, text, meta=meta, message_id=message_id)
+                done = self.update_message(message_id, text, status="final", meta=meta)
+            else:
+                done = self.add_message(row["chat_id"], role, text, meta=meta, message_id=message_id)
+            if done is not None and notify and counts_as_reply(done):
+                self.note_reply(row["chat_id"], done["position"], rewrite=True)  # a hand-off answer is an unread reply
+            return done
 
     # -- messages ----------------------------------------------------------------
 
@@ -758,7 +815,7 @@ class Store:
                 self._touch_chat(current["chat_id"], text, meta)
             return {**current, "text": text, "status": status, "meta": json.loads(json.dumps(meta)), "updated_at": now}
 
-    def delete_message(self, message_id: str) -> Optional[Dict[str, Any]]:
+    def delete_message(self, message_id: str, is_reply: Optional[Callable[[Dict[str, Any]], bool]] = None) -> Optional[Dict[str, Any]]:
         with self.transaction():
             current = self.get_message(message_id)
             if current is not None:
@@ -766,6 +823,7 @@ class Store:
                            (message_id, current["chat_id"], _now()))
                 self._exec("UPDATE uploads SET message_id = NULL WHERE message_id = ?", (message_id,))
                 self._exec("DELETE FROM messages WHERE id = ?", (message_id,))
+                self._reply_deleted(current, is_reply)
                 latest = self._one("SELECT text FROM messages WHERE chat_id = ? "
                                    "AND COALESCE(json_extract(meta, '$.hidden'), 0) != 1 "
                                    "AND COALESCE(json_extract(meta, '$.picker.kind'), '') NOT IN ('model', 'choice') "
@@ -773,6 +831,25 @@ class Store:
                 self._exec("UPDATE chats SET preview = ? WHERE id = ?",
                            (preview_of(latest["text"]) if latest else "", current["chat_id"]))
             return current
+
+    def _reply_deleted(self, gone: Dict[str, Any], is_reply: Optional[Callable[[Dict[str, Any]], bool]]) -> None:
+        """The newest notifying reply was deleted: fall back to the one before it.
+
+        Positions are row ids, so the next reply can reuse the deleted number. Leaving the marks alone would hide that
+        reply as already read, so both marks come down, never leaving read_pos above reply_pos.
+        """
+        chat = self._one("SELECT reply_pos, read_pos FROM chats WHERE id = ?", (gone["chat_id"],))
+        if chat is None or chat["reply_pos"] != gone["position"]:
+            return
+        test = is_reply or (lambda m: m.get("role") == "bot" and m.get("status") == "final")
+        earlier = 0
+        for row in self._all("SELECT rowid AS position, * FROM messages WHERE chat_id = ? AND rowid < ? ORDER BY rowid DESC",
+                             (gone["chat_id"], gone["position"])):
+            if test(self._message(row)):
+                earlier = row["position"]
+                break
+        self._exec("UPDATE chats SET reply_pos = ?, read_pos = MIN(read_pos, ?) WHERE id = ?",
+                   (earlier, earlier, gone["chat_id"]))
 
     def deleted_message_ids(self, chat_id: str) -> List[str]:
         """Durable tombstones let a reconnect repair delete events the phone missed while offline."""
@@ -791,7 +868,11 @@ class Store:
         settled = 0
         for row in self._all("SELECT id, text FROM messages WHERE status = 'streaming'"):
             if (row["text"] or "").strip():
-                self.update_message(row["id"], row["text"], status="final")
+                done = self.update_message(row["id"], row["text"], status="final")
+                if done is not None and counts_as_reply(done):
+                    # What it had is now a finished reply. Nothing is connected at start-up, so no event: a device
+                    # that connects later reads the chat (with its marks) from the table.
+                    self.note_reply(done["chat_id"], done["position"])
             else:
                 self.delete_message(row["id"])
             settled += 1

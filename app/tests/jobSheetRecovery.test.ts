@@ -40,7 +40,7 @@ for (const dismissible of [false, true]) test(`Sheet backdrop/back/gesture respe
     'react-native-gesture-handler': { Gesture: { Pan: () => pan }, GestureDetector: 'Gesture', GestureHandlerRootView: 'Root', ScrollView: 'ScrollView' },
     'react-native-reanimated': { default: { View: 'AnimatedView' }, runOnJS: (f: any) => f, useAnimatedStyle: () => ({}), useSharedValue: (value: any) => ({ value }), withSpring: () => 0, withTiming: () => 0 },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }, '../lib/appLock': { useLock: () => false },
-    '../lib/haptics': { haptic: anything }, '../lib/motion': { spring: {}, useReducedMotion: () => true },
+    '../lib/haptics': { haptic: anything }, '../lib/motion': { spring: {}, useReducedMotion: () => true }, '../lib/useCover': { useCoversChat: () => {} },
     '../lib/themeContext': { useTheme: () => anything, makeStyles: () => () => anything }, './icons': anything, './ui': { Tap: 'Tap' },
   });
   const tree = host.render(() => exports.Sheet({ visible: true, dismissible, onClose: () => closes++, children: null }));
