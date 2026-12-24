@@ -12,6 +12,7 @@ import { Screen } from '../components/Screen';
 import { withSelectedServer } from '../components/ServerScreen';
 import { Sheet } from '../components/Sheet';
 import { Button, Card, ListGroup, ListRow, SectionHeader, Skeleton, Toggle } from '../components/ui';
+import { PluginBehindNotice } from '../components/PluginBehindNotice';
 import { VerifyNotice } from '../components/VerifyPhone';
 import { agoText } from '../lib/agent';
 import { api, ApiError, signedApi } from '../lib/api';
@@ -23,7 +24,7 @@ import { checkServerUpdates } from '../lib/serverUpdates';
 import { makeStyles, useTheme } from '../lib/themeContext';
 import type { Job, PauseState, SystemInfo, UpdatesInfo } from '../lib/types';
 
-type Confirm = 'restart' | 'hermes';
+type Confirm = 'restart' | 'hermes' | 'winglet';
 const serverScope = (server: { id: string; url: string; deviceId: string }) => `${server.id}:${server.url}:${server.deviceId}`;
 const JOB_LABEL: Record<Job['kind'], string> = {
   restart: 'Restart', hermes_update: 'Hermes update', winglet_update: 'Winglet update',
@@ -117,7 +118,9 @@ function ServerScreen() {
   const start = async (what: Confirm) => {
     setConfirm(null);
     const path = what === 'restart' ? '/api/system/restart' : '/api/system/update';
-    const body = { ...(what === 'restart' ? {} : { target: what }), idempotency_key: idempotencyKey() };
+    // The phone names the version it was shown; the server accepts it only if it is still the newest release.
+    const version = what === 'winglet' ? updates?.winglet.latest_release?.version : undefined;
+    const body = { ...(what === 'restart' ? {} : { target: what }), ...(version ? { version } : {}), idempotency_key: idempotencyKey() };
     const send = () => signedApi<{ job: Job }>(server, 'POST', path, body);
     try {
       // The same key on a retry returns the job the first try started, so a dropped reply is safe.
@@ -135,6 +138,7 @@ function ServerScreen() {
     <Screen title="Server">
       {canControl && error && !info ? <Text style={s.error}>{error}</Text> : null}
       <VerifyNotice server={server} />
+      <PluginBehindNotice server={server} onServerScreen />
       {canControl ? <StatusCard info={info} paused={paused} online={online} /> : null}
 
       {canControl ? <SectionHeader title="Health" /> : null}
@@ -180,8 +184,14 @@ function ServerScreen() {
       <ListGroup>
         {canControl ? <UpdateRow name="Hermes" version={info?.hermes_version || updates?.hermes.current_version} {...hermesUpdate(updates)}
           onUpdate={() => setConfirm('hermes')} /> : null}
-        <ListRow icon={<CircleArrowUp size={18} color={t.colors.textSecondary} />} title="Winglet plugin"
-          value={info?.updatedAt ? `Updated ${whenText(info.updatedAt)}` : info ? 'Update time unavailable' : undefined} />
+        {canControl && wingletReady(updates) ? (
+          <UpdateRow name="Winglet plugin" version={info?.version || updates?.winglet.current || undefined}
+            status={`${updates?.winglet.latest_release?.version} is ready. It installs when the bot is idle, then restarts.`}
+            available onUpdate={() => setConfirm('winglet')} />
+        ) : (
+          <ListRow icon={<CircleArrowUp size={18} color={t.colors.textSecondary} />} title="Winglet plugin"
+            value={info?.updatedAt ? `Updated ${whenText(info.updatedAt)}` : info ? 'Update time unavailable' : undefined} />
+        )}
       </ListGroup>
       {isOwner(rt) ? <ServerAutoUpdateCard /> : null}
 
@@ -232,6 +242,11 @@ function whenText(value: number | string): string {
   const sameDay = date.toDateString() === new Date().toDateString();
   return sameDay ? date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
     : date.toLocaleDateString([], { day: 'numeric', month: 'short' });
+}
+
+function wingletReady(u: UpdatesInfo | null): boolean {
+  const w = u?.winglet;
+  return !!w?.update_available && !!w.latest_release?.version && w.requires_hermes_ok !== false;
 }
 
 function hermesUpdate(u: UpdatesInfo | null): { status: string; available: boolean } {
@@ -325,6 +340,7 @@ function ConfirmSheet({ what, bot, onCancel, onConfirm }: { what: Confirm | null
   if (!w) return null;
   const copy = {
     restart: { title: 'Restart now?', body: `${bot} stops and starts again. Every platform reconnects within a few seconds, and a reply that's being written is cut off.`, action: 'Restart' },
+    winglet: { title: 'Update the Winglet plugin?', body: 'The server plugin downloads the matching release, backs itself up, installs it and restarts. Chats pause for a minute. If something goes wrong it puts the old version back.', action: 'Update plugin' },
     hermes: { title: 'Update Hermes?', body: 'Hermes downloads the update, installs it and restarts. Chats pause for a minute or two. If something goes wrong, the log shows why.', action: 'Update and restart' },
   }[w];
   return (

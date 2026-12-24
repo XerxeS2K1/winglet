@@ -22,6 +22,8 @@ const presenceOf = (s: Pick<Snapshot, 'foreground' | 'locked' | 'covered' | 'vis
 
 /** The one place the dot, the bold title, the count and the menu total are decided. */
 function shown(s: Snapshot, prefs: Record<string, PushPrefs>, archived: ReadonlySet<string>, server: Keyed, chat: Chat): boolean {
+  // Only a chat that has a row in the lists can show a dot or be cleared. The Reports chat (restart notices) has none.
+  if (chat.kind !== 'chat') return false;
   const key = pushPrefsKey(server);
   return chatUnread({
     presence: presenceOf(s), serverId: server.id, chat,

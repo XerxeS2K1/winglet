@@ -150,10 +150,20 @@ _MIGRATIONS = [
     # Opt-in shade approvals, and a counter that invalidates tokens when the toggle changes.
     ("devices", "shade_approvals", "INTEGER NOT NULL DEFAULT 0"),
     ("devices", "shade_epoch", "INTEGER NOT NULL DEFAULT 0"),
+    # The app version a phone last reported (X-Winglet-App), so the plugin can follow the app it is paired with.
+    ("devices", "app_version", "TEXT NOT NULL DEFAULT ''"),
     # Where an inbox answer came from: the notification shade or the in-app card.
     ("inbox", "channel", "TEXT NOT NULL DEFAULT ''"),
 ]
 ROLES = ("owner", "member")
+# An owner phone that has not been seen this long no longer says which app version the pair runs.
+APP_VERSION_FRESH_SECONDS = 30 * 86400
+_VERSION_RE = re.compile(r"(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,3})")
+
+
+def _parse_version(text) -> Optional[tuple]:
+    m = _VERSION_RE.fullmatch(text) if isinstance(text, str) else None
+    return tuple(int(g) for g in m.groups()) if m else None
 AUDIT_KEEP_SECONDS = 180 * 86400
 AUDIT_KEEP_ROWS = 5000
 JOB_STATES = ("running", "succeeded", "failed", "unknown")
@@ -450,7 +460,22 @@ class Store:
                 "created_at": row["created_at"], "last_seen": row["last_seen"],
                 "role": row["role"], "verified": bool(row["verified"]),
                 "shade_approvals": bool(row["shade_approvals"]),
-                "shade_epoch": int(row["shade_epoch"])}
+                "shade_epoch": int(row["shade_epoch"]), "app_version": row["app_version"]}
+
+    def set_app_version(self, device_id: str, version: str) -> bool:
+        """Remember the app version a phone reports; anything that is not x.y.z is ignored."""
+        if _parse_version(version) is None:
+            return False
+        self._exec("UPDATE devices SET app_version = ? WHERE id = ? AND app_version != ?", (version, device_id, version))
+        return True
+
+    def owner_app_version(self) -> Optional[str]:
+        """The newest app version a verified owner phone reported lately, or None."""
+        rows = self._all("SELECT app_version FROM devices WHERE role = 'owner' AND verified = 1 AND app_version != ''"
+                         " AND last_seen >= ?", (_now() - APP_VERSION_FRESH_SECONDS,))
+        found = [(_parse_version(r["app_version"]), r["app_version"]) for r in rows]
+        found = [f for f in found if f[0] is not None]
+        return max(found)[1] if found else None
 
     def set_shade_approvals(self, device_id: str, enabled: bool) -> Optional[Dict[str, Any]]:
         """Turn shade approvals on or off. Any change bumps the epoch, voiding older signatures."""

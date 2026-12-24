@@ -4,6 +4,7 @@ import { Text, useWindowDimensions, View } from 'react-native';
 import Animated, { useAnimatedScrollHandler, useSharedValue } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ManageBot } from '../../components/ManageBot';
+import { PluginBehindNotice } from '../../components/PluginBehindNotice';
 import { VerifyNotice } from '../../components/VerifyPhone';
 import { BotSwitcher } from '../../components/BotSwitcher';
 import { HUB_BAR, HubBar } from '../../components/InboxView';
@@ -98,6 +99,7 @@ function AgentHub({ server }: { server: Server }) {
         </View>
 
         <VerifyNotice server={server} />
+        <PluginBehindNotice server={server} />
 
         {brainRows.length ? <><SectionHeader title="Bot" /><ListGroup>{brainRows}</ListGroup></> : null}
         {abilityRows.length ? <><SectionHeader title="Abilities" /><ListGroup>{abilityRows}</ListGroup></> : null}
