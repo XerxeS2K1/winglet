@@ -169,6 +169,7 @@ function harness(shared?: Map<string, any>) {
     './network': { refreshNetworkNow: async () => {} },
     './authCheck': { ...compile('../src/lib/authCheck.ts', {}), AUTH_RECHECK_DELAYS_MS: [1, 1], pause: async () => {} },
     './handledNotifications': compile('../src/lib/handledNotifications.ts', {}),
+    './unread': compile('../src/lib/unread.ts', {}),
     './perf': { PERF_ON: false },
     '../features/encrypted-push/native': { pushNative: { clear() {} } },
     '../features/execution/model': compile('../src/features/execution/model.ts', {}),

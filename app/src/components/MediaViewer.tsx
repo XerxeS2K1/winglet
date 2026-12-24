@@ -10,6 +10,7 @@ import { useLock } from '../lib/appLock';
 import { haptic } from '../lib/haptics';
 import { spring } from '../lib/motion';
 import { useApp } from '../lib/store';
+import { useCoversChat } from '../lib/useCover';
 import { FIXED } from '../lib/theme';
 import { makeStyles } from '../lib/themeContext';
 import { Share, X } from './icons';
@@ -31,6 +32,7 @@ export function MediaViewer({ items, index, onClose }: { items: ViewerItem[]; in
   const [current, setCurrent] = useState(index ?? 0);
   const [zoomed, setZoomed] = useState(false);
   const locked = useLock((st) => st.locked);
+  useCoversChat(index !== null, 'viewer');
   const backdrop = useSharedValue(1);
   const list = useRef<FlatList<ViewerItem>>(null);
   if (index !== opened) {

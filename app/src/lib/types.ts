@@ -65,6 +65,10 @@ export type Chat = {
   owner_device?: string | null;
   /** Present when this chat was branched from another one. */
   branch?: ChatBranch | null;
+  /** Position of the newest finished bot reply that notifies (0: none). Absent on servers without unread marks. */
+  reply_pos?: number;
+  /** How far the readers have read, shared by every device (0: nothing). The chat is unread while reply_pos > read_pos. */
+  read_pos?: number;
 };
 
 /** One message's branching/editing gates, from the server's real transcript mapping. */

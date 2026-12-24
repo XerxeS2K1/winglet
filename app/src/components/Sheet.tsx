@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLock } from '../lib/appLock';
 import { haptic } from '../lib/haptics';
 import { spring, useReducedMotion } from '../lib/motion';
+import { useCoversChat } from '../lib/useCover';
 import { makeStyles, useTheme } from '../lib/themeContext';
 import { X } from './icons';
 import { Tap } from './ui';
@@ -33,6 +34,8 @@ export function Sheet({ visible, onClose, onDismiss, title, children, scrollable
   const y = useSharedValue(height);
   const fade = useSharedValue(0);
   const dismissed = () => { setMounted(false); onDismiss?.(); };
+  // A sheet is a native modal over whatever is behind it: a chat under it is not being read, from the moment it opens until it has gone.
+  useCoversChat(visible || mounted);
 
   useEffect(() => {
     if (visible) {

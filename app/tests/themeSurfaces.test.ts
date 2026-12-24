@@ -48,7 +48,7 @@ test('actual Sheet and action rows use selected palette and constrained scrollin
     'react-native-reanimated': { default: { View: 'AnimatedView' }, useSharedValue: (value: any) => ({ value }), useAnimatedStyle: (f: any) => f(), runOnJS: (f: any) => f },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 24, bottom: 16 }) },
     '../lib/appLock': { useLock: (f: any) => f({ locked }) }, '../lib/haptics': { haptic: { selection: () => {} } },
-    '../lib/motion': { spring: { snappy: {} }, useReducedMotion: () => true },
+    '../lib/motion': { spring: { snappy: {} }, useReducedMotion: () => true }, '../lib/useCover': { useCoversChat: () => {} },
     '../lib/themeContext': { useTheme: () => t, makeStyles: (f: any) => () => f(t) }, './icons': { X: 'X' }, './ui': { Tap: 'Tap' },
   };
   const { Sheet, SheetAction } = load('../src/components/Sheet.tsx', modules);

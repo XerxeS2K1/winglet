@@ -1,6 +1,6 @@
 import { BlurTargetView } from 'expo-blur';
 import * as Clipboard from 'expo-clipboard';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, Platform, Pressable, Share as SystemShare, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
@@ -99,7 +99,7 @@ export function ChatView({ server, chatId, showBack, embedded, landing }: { serv
   const network = useApp((st) => st.network);
   const loadMessages = useApp((st) => st.loadMessages);
   const hydrateChat = useApp((st) => st.hydrateChat);
-  const setVisibleChat = useApp((st) => st.setVisibleChat);
+  const focusChat = useApp((st) => st.focusChat);
   const setReplyTo = useApp((st) => st.setReplyTo);
   // With more than one bot, the face in the header opens the bot picker; picking another bot goes to its chat.
   const moreThanOneBot = useApp((st) => st.servers.length > 1);
@@ -152,11 +152,13 @@ export function ChatView({ server, chatId, showBack, embedded, landing }: { serv
   // The More sheet is the moment these gates matter: a reply may have settled since the last load.
   useEffect(() => { if (selected && branching.supported && branching.online) void branching.refresh(); }, [selected, branching.supported, branching.online, branching.refresh]);
 
-  useEffect(() => {
+  // On screen means this screen is focused: set on focus, cleared on blur, so another tab, Settings, a pushed screen or a
+  // chat opened over this one stops read marks, and popping back restores them (the effect runs again on focus).
+  // The app being in the background and the app lock covering the screen are checked where the mark is decided.
+  useFocusEffect(useCallback(() => {
     if (landing?.prepareChat) return;
-    setVisibleChat({ serverId: server.id, chatId });
-    return () => setVisibleChat(undefined);
-  }, [server.id, chatId, setVisibleChat, landing?.prepareChat]);
+    return focusChat({ serverId: server.id, chatId });
+  }, [server.id, chatId, focusChat, landing?.prepareChat]));
 
   // Show what this phone remembers straight away; the server's copy replaces it when it arrives.
   useEffect(() => {

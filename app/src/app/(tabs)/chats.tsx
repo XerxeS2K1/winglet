@@ -19,6 +19,7 @@ import { requestFocus } from '../../lib/focus';
 import { organizeChats } from '../../lib/chatOrganization';
 import { chatActivity, chatActivityLabel, draftPreview, matchesChatFilter, type ChatFilter } from '../../lib/chatActivity';
 import { useActivityClock } from '../../lib/useActivityClock';
+import { useUnreadOf } from '../../lib/useUnread';
 import { usePrefs } from '../../lib/prefs';
 import { perfFirstContent } from '../../lib/perf';
 import { homeChat, useApp, useServerState } from '../../lib/store';
@@ -65,6 +66,7 @@ function ChatList({ server, activeChatId }: { server: Server; activeChatId?: str
   const drafts = useApp((st) => st.drafts);
   const draftFiles = useApp((st) => st.draftFiles);
   const replyTo = useApp((st) => st.replyTo);
+  const unreadOf = useUnreadOf();
   const pinnedChats = usePrefs((st) => st.prefs.pinnedChats);
   const archivedChats = usePrefs((st) => st.prefs.archivedChats);
   const projects = useApp((st) => st.runtime[server.id]?.projects);
@@ -126,7 +128,7 @@ function ChatList({ server, activeChatId }: { server: Server; activeChatId?: str
       <ChatRow server={server} showFace={multiBot || hero} hero={hero} pinned={pinned} title={c.id === mainId ? server.bot.title : c.title}
         subtitle={draftOf(c) ?? chatActivityLabel(chatActivity(rt, c.id, now)) ?? undefined} time={c.updated_at}
         subtitleColor={draftOf(c) ? t.colors.textSecondary : states.get(c.id)?.pending ? t.colors.warning : t.colors.accent}
-        active={activeChatId === c.id} onPress={() => open(c.id)} onMenu={() => setMenu(c)} />
+        active={activeChatId === c.id} unread={unreadOf(server, c)} onPress={() => open(c.id)} onMenu={() => setMenu(c)} />
     </Animated.View>
   );
 
@@ -201,8 +203,8 @@ function ChatList({ server, activeChatId }: { server: Server; activeChatId?: str
   );
 }
 
-function ChatRow({ server, showFace, hero, pinned, title, subtitle, time, subtitleColor, active, onPress, onMenu }: {
-  server: Server; showFace: boolean; hero?: boolean; pinned?: boolean; title: string; subtitle?: string; time: number; subtitleColor?: string; active?: boolean;
+function ChatRow({ server, showFace, hero, pinned, title, subtitle, time, subtitleColor, active, unread, onPress, onMenu }: {
+  server: Server; showFace: boolean; hero?: boolean; pinned?: boolean; title: string; subtitle?: string; time: number; subtitleColor?: string; active?: boolean; unread?: boolean;
   onPress: () => void; onMenu?: () => void;
 }) {
   const t = useTheme();
@@ -213,7 +215,7 @@ function ChatRow({ server, showFace, hero, pinned, title, subtitle, time, subtit
   // With a mouse the options button stays in place (and reachable) but only shows under the pointer, where the time was.
   return (
     <View {...(menu ? { onPointerEnter: () => setHover(true), onPointerLeave: () => setHover(false) } : {})}>
-      <Tap feedback="selection" scaleTo={0.98} accessibilityLabel={`${title}${pinned ? ', pinned' : ''}${subtitle ? `. ${subtitle}` : ''}`}
+      <Tap feedback="selection" scaleTo={0.98} accessibilityLabel={`${title}${pinned ? ', pinned' : ''}${unread ? ', unread' : ''}${subtitle ? `. ${subtitle}` : ''}`}
         accessibilityHint={onMenu ? 'Long-press for chat options' : undefined} accessibilityState={{ selected: !!active }}
         onPress={onPress} onLongPress={onMenu} delayLongPress={350}
         style={({ pressed, hovered }) => [s.row, hero && s.hero, active ? s.active : (pressed || hovered) && s.hover]}>
@@ -221,7 +223,8 @@ function ChatRow({ server, showFace, hero, pinned, title, subtitle, time, subtit
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={s.rowHead}>
             {pinned ? <Pin size={12} color={t.colors.textTertiary} /> : null}
-            <Text style={[s.rowTitle, hero && s.heroTitle, active && s.activeTitle]} numberOfLines={1}>{title}</Text>
+            {unread ? <View style={[s.unreadDot, { backgroundColor: t.colors.accent }]} /> : null}
+            <Text style={[s.rowTitle, hero && s.heroTitle, active && s.activeTitle, unread && s.unreadTitle]} numberOfLines={1}>{title}</Text>
             <Text style={[s.time, menu && hover && { opacity: 0 }]}>{ago(time)}</Text>
           </View>
           {subtitle ? <Text style={[s.preview, { color: subtitleColor ?? t.colors.textSecondary }]} numberOfLines={1}>{subtitle}</Text> : null}
@@ -324,6 +327,8 @@ const useStyles = makeStyles((t) => ({
   rowIcon: { width: 28, alignItems: 'center', justifyContent: 'center' },
   rowHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   rowTitle: { ...t.type.callout, color: t.colors.text, flex: 1, minWidth: 0 },
+  unreadTitle: { fontFamily: t.fonts.semibold },
+  unreadDot: { width: 8, height: 8, borderRadius: 4 },
   preview: { ...t.type.caption, color: t.colors.textSecondary, marginTop: 2 },
   time: { ...t.type.caption, fontFamily: t.fonts.regular, color: t.colors.textTertiary },
   empty: { alignItems: 'center', gap: 14, paddingVertical: 32, paddingHorizontal: 12 },

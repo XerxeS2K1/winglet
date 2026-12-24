@@ -13,6 +13,7 @@ import { SyncSession, type ReplayCursor, type SyncHost } from '../features/event
 import type { SyncSnapshot } from '../features/event-replay/protocol';
 import { isActivity, isNotifiable, markFailed, mergeMessages, restoredFromCache } from './messages';
 import { canCoalesce, createStreamBuffer } from './streamBuffer';
+import { localKey, mergeChat } from './unread';
 import { PERF_ON, perfMessageSent, perfMessageUpdate, perfSaveDone, perfSaveStart, perfSendEcho, perfSendStage } from './perf';
 import { getJSON, setJSON } from './storage';
 import { NEEDS_VERIFY } from './verify';
@@ -104,7 +105,19 @@ type AppState = {
   draftFiles: Record<string, DraftFile[]>;
   /** The message each chat's composer is replying to, by draftKey. */
   replyTo: Record<string, ReplyRef>;
+  /** The chat on screen right now: set while its screen is focused, cleared when it loses focus. */
   visibleChat?: { serverId: string; chatId: string };
+  /** The app lock is covering the screen, so nothing is being read. Kept up to date from the lock by `useReadMarks`. */
+  locked: boolean;
+  /**
+   * Something is drawn over the chat without blurring it (the sidebar drawer, a sheet, a full-screen photo), so nothing
+   * is being read. Always `Object.keys(covers).length > 0`: never set by hand, only by `cover`. The always-visible wide sidebar never covers.
+   */
+  covered: boolean;
+  /** How many surfaces are covering the chat, by reason (`drawer`, `sheet`, ...). A reason is gone from the map when its count reaches 0. */
+  covers: Record<string, number>;
+  /** Read marks this device has sent and the server has not answered yet (by `localKey`); dropped when the server's copy of the chat arrives. */
+  localRead: Record<string, number>;
   init: () => Promise<void>;
   addServer: (server: Server) => Promise<void>;
   /** Change a saved server (a verified key, a new token); `reconnect` opens a fresh socket with it. */
@@ -112,6 +125,23 @@ type AppState = {
   removeServer: (serverId: string, unpair?: boolean) => Promise<void>;
   select: (serverId?: string, chatId?: string) => void;
   setVisibleChat: (v?: { serverId: string; chatId: string }) => void;
+  /**
+   * A chat screen took focus. Returns what to call when it loses focus: that clears the visible chat only if no other
+   * screen has taken focus since, so the order of one screen's blur and the next one's focus never matters
+   * (opening a chat over a chat, or popping back to the one underneath).
+   */
+  focusChat: (v: { serverId: string; chatId: string }) => () => void;
+  setLocked: (locked: boolean) => void;
+  /**
+   * Something started covering the chat. Returns the one call that ends it: it counts for each caller separately, so a
+   * drawer and a sheet open together (or two sheets) uncover the chat only when the last one is gone, and calling the
+   * release twice releases once. Hold it from an effect and return it as the cleanup, so an unmount cannot leave it stuck.
+   */
+  cover: (reason: string) => () => void;
+  /** Show a chat as read up to `position` until the server answers; undefined drops it. */
+  setLocalRead: (serverId: string, chatId: string, position?: number) => void;
+  /** Take in a chat the server sent (a chat list entry, a chat.update, or the answer to a read mark). The server's marks are authoritative and may go down. */
+  applyChat: (serverId: string, chat: Chat) => void;
   setForeground: (fg: boolean) => void;
   setNetwork: (online: boolean) => void;
   retryNow: (serverId: string) => void;
@@ -340,6 +370,13 @@ export const useApp = create<AppState>((set, get) => {
       const current = state.runtime[serverId] ?? emptyRuntime();
       return { runtime: { ...state.runtime, [serverId]: { ...current, ...fn(current) } } };
     });
+  // Which chat screen last took focus (see focusChat).
+  let focusOwner = 0;
+  const localPrefix = (serverId: string) => `${JSON.stringify([serverId]).slice(0, -1)},`;
+  const dropLocalRead = (serverId: string) => {
+    const keep = Object.entries(get().localRead).filter(([key]) => !key.startsWith(localPrefix(serverId)));
+    if (keep.length !== Object.keys(get().localRead).length) set({ localRead: Object.fromEntries(keep) });
+  };
 
   const upsertMessage = (serverId: string, chatId: string, message: Message) =>
     patch(serverId, (s) => {
@@ -441,6 +478,11 @@ export const useApp = create<AppState>((set, get) => {
       const { [key]: _reply, ...replyTo } = state.replyTo;
       return { drafts, draftFiles, replyTo };
     });
+    // A read mark still in flight leaves an optimistic guess behind; the chat is gone, so the guess goes with it.
+    set((state) => {
+      const { [localKey(serverId, chatId)]: _guess, ...localRead } = state.localRead;
+      return { localRead };
+    });
     saveOutbox(serverId);
     cacheRemove(`msgs:${serverId}:${chatId}`);
     const { selection, select } = get();
@@ -541,6 +583,7 @@ export const useApp = create<AppState>((set, get) => {
         const projects = ev.projects ? readSnapshot(ev.projects) : undefined;
         // Hearing from the server proves the phone is online, even if Android's flag has not caught up yet.
         if (!get().network) get().setNetwork(true);
+        dropLocalRead(serverId);
         patch(serverId, () => ({ status: 'online', chats, typing, pending: ev.pending ?? 0, loaded: {}, info, compat,
           me: ev.me as Me | undefined, paused: (ev.paused ?? null) as PauseState, projects,
           // A fresh connection may be a restarted server: drop old task snapshots and refetch when visible.
@@ -625,7 +668,7 @@ export const useApp = create<AppState>((set, get) => {
         }));
         break;
       case 'chat.update':
-        if (ev.chat) patch(serverId, (s) => ({ chats: { ...s.chats, [ev.chat.id]: ev.chat } }));
+        if (ev.chat) get().applyChat(serverId, ev.chat);
         break;
       case 'chat.delete':
         forgetChat(serverId, ev.chat_id);
@@ -870,6 +913,10 @@ export const useApp = create<AppState>((set, get) => {
     selection: {},
     toasts: [],
     foreground: true,
+    locked: false,
+    covered: false,
+    covers: {},
+    localRead: {},
     network: true,
     drafts: {},
     draftFiles: {},
@@ -1006,7 +1053,8 @@ export const useApp = create<AppState>((set, get) => {
         const draftFiles = Object.fromEntries(Object.entries(state.draftFiles).filter(([k]) => !k.startsWith(`${serverId}:`)));
         const replyTo = Object.fromEntries(Object.entries(state.replyTo).filter(([k]) => !k.startsWith(`${serverId}:`)));
         const visibleChat = state.visibleChat?.serverId === serverId ? undefined : state.visibleChat;
-        return { servers, runtime, selection, drafts, draftFiles, replyTo, visibleChat };
+        const localRead = Object.fromEntries(Object.entries(state.localRead).filter(([k]) => !k.startsWith(localPrefix(serverId))));
+        return { servers, runtime, selection, drafts, draftFiles, replyTo, visibleChat, localRead };
       });
       for (const prefix of [`chats:${serverId}`, `inbox:${serverId}`, `outbox:${serverId}`, `msgs:${serverId}:`, `pet:${serverId}`, `projects:${serverId}`]) cacheRemove(prefix);
       await persist();
@@ -1023,6 +1071,41 @@ export const useApp = create<AppState>((set, get) => {
       set({ visibleChat: v });
       if (v && get().foreground) clearNotifications(v.serverId, [chatNoteTag(v.chatId)]);
     },
+
+    focusChat: (v) => {
+      const owner = ++focusOwner;
+      get().setVisibleChat(v);
+      return () => { if (owner === focusOwner) get().setVisibleChat(undefined); };
+    },
+
+    setLocked: (locked) => { if (get().locked !== locked) set({ locked }); },
+
+    cover: (reason) => {
+      let held = true;
+      const change = (by: number) => {
+        const covers = { ...get().covers };
+        const count = (covers[reason] ?? 0) + by;
+        if (count > 0) covers[reason] = count; else delete covers[reason];
+        set({ covers, covered: Object.keys(covers).length > 0 });
+      };
+      change(1);
+      return () => { if (!held) return; held = false; change(-1); };
+    },
+
+    setLocalRead: (serverId, chatId, position) => {
+      const key = localKey(serverId, chatId);
+      const { [key]: _old, ...rest } = get().localRead;
+      set({ localRead: position === undefined ? rest : { ...rest, [key]: position } });
+    },
+
+    applyChat: (serverId, chat) => set((state) => {
+      if (!state.servers.some((server) => server.id === serverId)) return state;
+      const current = state.runtime[serverId] ?? emptyRuntime();
+      // The server's copy replaces whatever this device guessed, in the same update.
+      const { [localKey(serverId, chat.id)]: _guess, ...localRead } = state.localRead;
+      const chats = { ...current.chats, [chat.id]: mergeChat(current.chats[chat.id], chat) };
+      return { localRead, runtime: { ...state.runtime, [serverId]: { ...current, chats } } };
+    }),
 
     setForeground: (fg) => {
       streamed.flush();
@@ -1271,12 +1354,13 @@ export const useApp = create<AppState>((set, get) => {
       const server = get().servers.find((s) => s.id === serverId);
       if (!server) return undefined;
       const data = await api<{ chat: Chat }>(server, '/api/chats', { method: 'POST', body: JSON.stringify({ title }) });
-      patch(serverId, (s) => ({ chats: { ...s.chats, [data.chat.id]: data.chat }, loaded: { ...s.loaded, [data.chat.id]: true } }));
+      patch(serverId, (s) => ({ chats: { ...s.chats, [data.chat.id]: mergeChat(s.chats[data.chat.id], data.chat) }, loaded: { ...s.loaded, [data.chat.id]: true } }));
       return data.chat;
     },
 
     upsertChat: (serverId, chat) => {
-      patch(serverId, (s) => ({ chats: { ...s.chats, [chat.id]: chat }, loaded: { ...s.loaded, [chat.id]: false } }));
+      // Like every other copy of a chat from the server: marks it did not carry are kept, not wiped (see mergeChat).
+      patch(serverId, (s) => ({ chats: { ...s.chats, [chat.id]: mergeChat(s.chats[chat.id], chat) }, loaded: { ...s.loaded, [chat.id]: false } }));
     },
 
     renameChat: async (serverId, chatId, title) => {
@@ -1285,7 +1369,7 @@ export const useApp = create<AppState>((set, get) => {
       const data = await api<{ chat: Chat }>(server, `/api/chats/${encodeURIComponent(chatId)}`, {
         method: 'PATCH', body: JSON.stringify({ title }),
       });
-      patch(serverId, (s) => ({ chats: { ...s.chats, [chatId]: data.chat } }));
+      patch(serverId, (s) => ({ chats: { ...s.chats, [chatId]: mergeChat(s.chats[chatId], data.chat) } }));
     },
 
     deleteChat: async (serverId, chatId) => {
@@ -1440,7 +1524,7 @@ export const useApp = create<AppState>((set, get) => {
         .catch((e) => { throw projectFailure(serverId, e, { server, snapshot }); });
       if (data.projects) setProjects(serverId, readSnapshot(data.projects), { server, snapshot });
       if (get().servers.find((s) => s.id === serverId) !== server) return undefined;
-      patch(serverId, (s) => ({ chats: { ...s.chats, [data.chat.id]: data.chat },
+      patch(serverId, (s) => ({ chats: { ...s.chats, [data.chat.id]: mergeChat(s.chats[data.chat.id], data.chat) },
         loaded: { ...s.loaded, [data.chat.id]: true } }));
       return data.chat;
     },
