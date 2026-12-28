@@ -117,3 +117,12 @@ def session_parent(store, key, session_id):
 
 def session_store_can_trace_parents(store) -> bool:
     return any(callable(getattr(store, name, None)) for name in ("_persistence_for_key", "_db_for_key"))
+
+
+def async_delegations():
+    """(list function, live states) for Hermes's background delegations."""
+    try:
+        from agent.subagents.background import list_async_delegations, _LIVE_STATES  # Hermes 1.1
+    except ImportError:
+        from tools.async_delegation import list_async_delegations, _LIVE_STATES  # before 1.1
+    return list_async_delegations, _LIVE_STATES

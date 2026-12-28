@@ -1,3 +1,4 @@
+import importlib
 """A bot with a tracked background process (pytest, a build, a long script) is Working, even when its chat is quiet.
 
 Hermes admissions say a bot is busy only while it handles a message. A bot that answers 'noted' in seconds and then runs a
@@ -297,14 +298,27 @@ def test_the_file_is_only_read_never_written(activity, child):
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
 
 
+def _registry():
+    """Hermes's process registry module: terminal_backends.process_registry (1.1) or tools.process_registry."""
+    for name in ("terminal_backends.process_registry", "tools.process_registry"):
+        try:
+            return importlib.import_module(name)
+        except ImportError:
+            continue
+    pytest.skip("needs the real Hermes process registry")
+
+
 # -- Hermes's own file ------------------------------------------------------------------------------------------------------------------
 
 
 def test_the_file_hermes_itself_writes_is_understood(activity, child, monkeypatch):
     """The reader is checked against Hermes's own writer, so a change in its format shows up here."""
-    registry = pytest.importorskip("tools.process_registry")
+    registry = _registry()
     home, _, _ = activity
-    monkeypatch.setattr(registry, "CHECKPOINT_PATH", home / "processes.json")
+    if hasattr(registry, "_checkpoint_path"):    # Hermes 1.1 resolves the path per call, from the active profile's home
+        monkeypatch.setattr(registry, "_checkpoint_path", lambda: home / "processes.json")
+    else:
+        monkeypatch.setattr(registry, "CHECKPOINT_PATH", home / "processes.json")
     table = registry.ProcessRegistry()
     table._running["proc_x"] = registry.ProcessSession(id="proc_x", command="pytest -q", pid=child.pid, session_key="agent:chef:winglet:chat",
                                                        task_id="host-local-profile:chef:session:x", started_at=time.time())
@@ -315,7 +329,7 @@ def test_the_file_hermes_itself_writes_is_understood(activity, child, monkeypatc
 
 
 def test_the_fields_relied_on_are_still_part_of_hermes_checkpoint():
-    registry = pytest.importorskip("tools.process_registry")
+    registry = _registry()
     for name in ("pid", "pid_scope", "host_start_time", "session_key"):
         assert name in registry._CHECKPOINT_FIELDS, name
 
@@ -327,8 +341,9 @@ def test_the_session_key_prefix_is_the_one_hermes_uses():
 
 
 def test_the_checkpoint_name_is_the_one_hermes_uses():
-    registry = pytest.importorskip("tools.process_registry")
-    assert registry.CHECKPOINT_PATH.name == hermes_api.BACKGROUND_FILE
+    registry = _registry()
+    path = registry._checkpoint_path() if hasattr(registry, "_checkpoint_path") else registry.CHECKPOINT_PATH
+    assert path.name == hermes_api.BACKGROUND_FILE
 
 
 # -- review fixes -----------------------------------------------------------------------------------------------------------------

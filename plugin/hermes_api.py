@@ -3099,7 +3099,8 @@ def bot_activity(home: Path, profile: str = "default", *, include_queue: bool = 
     delegating = False
     delegation_known = True
     try:
-        from tools.async_delegation import list_async_delegations, _LIVE_STATES
+        from .hermes_compat import async_delegations
+        list_async_delegations, _LIVE_STATES = async_delegations()
         from gateway.session import _session_key_namespace
         prefix = _session_key_namespace(profile) + ":"
         for record in list_async_delegations():

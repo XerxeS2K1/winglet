@@ -40,6 +40,9 @@ def activity(tmp_path, monkeypatch):
            profiles_to_serve=lambda **kw: gw.profiles)
     module('tools', __path__=[])
     module('tools.async_delegation', list_async_delegations=lambda: [], _LIVE_STATES=('running',))
+    module('agent', __path__=[])
+    module('agent.subagents', __path__=[])
+    module('agent.subagents.background', list_async_delegations=lambda: [], _LIVE_STATES=('running',))
     with sqlite3.connect(tmp_path / 'state.db') as db:
         db.execute('CREATE TABLE session_admissions (seq INTEGER PRIMARY KEY, request_id TEXT, status TEXT)')
     return tmp_path, gw
