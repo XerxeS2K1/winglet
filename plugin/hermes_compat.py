@@ -20,6 +20,15 @@ def config_mutation_lock():
         return _CONFIG_MUTATION_LOCK
 
 
+def dashboard_oauth():
+    """(DashboardOAuthFlow, exception_message) for an MCP server sign-in."""
+    try:
+        from tools.mcp.auth.flows import DashboardOAuthFlow, exception_message  # Hermes 1.1
+    except ImportError:
+        from tools.mcp_dashboard_oauth import DashboardOAuthFlow, exception_message  # before 1.1
+    return DashboardOAuthFlow, exception_message
+
+
 def transcribe_recording():
     """Hermes's "transcribe one recording" function."""
     try:

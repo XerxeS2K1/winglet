@@ -2357,8 +2357,9 @@ async def start_mcp_sign_in(name: str, callback_url: str) -> dict:
         from hermes_cli.mcp_config import _get_mcp_servers
         from hermes_cli.web_server_mcp import _run_dashboard_mcp_oauth
         from hermes_constants import get_hermes_home
-        from tools.mcp_dashboard_oauth import DashboardOAuthFlow, exception_message
         from tui_gateway.mcp_rpc_helpers import server_configs_with_sources
+        from .hermes_compat import dashboard_oauth
+        DashboardOAuthFlow, exception_message = dashboard_oauth()
     except Exception as exc:
         raise HermesUnavailable("MCP sign-in unavailable") from exc
 

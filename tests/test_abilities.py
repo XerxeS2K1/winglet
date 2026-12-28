@@ -492,8 +492,9 @@ async def test_custom_oauth_is_refused_before_persistence(client, hub):
     assert (await client.put(path, data=raw, headers=owner.signed("PUT", path, raw))).status == 400
 
 
+@pytest.mark.parametrize("flow_module", ["tools.mcp.auth.flows", "tools.mcp_dashboard_oauth"])
 @pytest.mark.parametrize("custom", [True, False])
-async def test_custom_sign_in_is_refused_but_existing_oauth_still_starts(monkeypatch, tmp_path, custom):
+async def test_custom_sign_in_is_refused_but_existing_oauth_still_starts(monkeypatch, tmp_path, custom, flow_module):
     import contextlib
     import sys
     import time
@@ -516,13 +517,16 @@ async def test_custom_sign_in_is_refused_but_existing_oauth_still_starts(monkeyp
             "url": "https://example.com/mcp", "auth": "oauth", "winglet_custom": custom}}},
         "hermes_cli.web_server_mcp": {"_run_dashboard_mcp_oauth": lambda *args: None},
         "hermes_constants": {"get_hermes_home": lambda: tmp_path},
-        "tools.mcp_dashboard_oauth": {"DashboardOAuthFlow": Flow, "exception_message": str},
+        flow_module: {"DashboardOAuthFlow": Flow, "exception_message": str},
         "tui_gateway.mcp_rpc_helpers": {"server_configs_with_sources": lambda servers: (servers, {})},
     }
     for name, attributes in modules.items():
         module = types.ModuleType(name)
         module.__dict__.update(attributes)
         monkeypatch.setitem(sys.modules, name, module)
+    # Only the layout under test exists; a real module imported by an earlier test must not stand in for the other.
+    other = "tools.mcp_dashboard_oauth" if flow_module == "tools.mcp.auth.flows" else "tools.mcp.auth.flows"
+    monkeypatch.setitem(sys.modules, other, None)
     monkeypatch.setattr(hermes_api, "_profile_scope", contextlib.nullcontext)
     monkeypatch.setattr(hermes_api, "_sign_ins", {})
     if custom:
@@ -533,6 +537,22 @@ async def test_custom_sign_in_is_refused_but_existing_oauth_still_starts(monkeyp
         flow = await hermes_api.start_mcp_sign_in("example", "https://winglet.example/callback")
         assert flow["status"] == "authorization_required"
         assert len(hermes_api._sign_ins) == 1
+
+
+async def test_sign_in_finds_the_oauth_flow_in_the_installed_hermes(monkeypatch, tmp_path):
+    """No fake modules: the sign-in must import the flow from wherever this Hermes keeps it
+    (``tools.mcp.auth.flows`` from 1.1, ``tools.mcp_dashboard_oauth`` before). A custom-OAuth server is then refused
+    by Winglet's own rule, which proves the imports worked; a missing module would report 'sign-in unavailable'."""
+    import contextlib
+    pytest.importorskip("hermes_cli.web_server_mcp")
+    mcp_config = pytest.importorskip("hermes_cli.mcp_config")
+    pytest.importorskip("tui_gateway.mcp_rpc_helpers")
+    monkeypatch.setattr(mcp_config, "_get_mcp_servers", lambda: {"example": {
+        "url": "https://example.com/mcp", "auth": "oauth", "winglet_custom": True}})
+    monkeypatch.setattr(hermes_api, "_profile_scope", contextlib.nullcontext)
+    monkeypatch.setattr(hermes_api, "_sign_ins", {})
+    with pytest.raises(hermes_api.HermesRefused, match="through Hermes"):
+        await hermes_api.start_mcp_sign_in("example", "https://winglet.example/callback")
 
 
 async def test_adding_a_catalog_server_with_its_keys_sealed(client, hub):
