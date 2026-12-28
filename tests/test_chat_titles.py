@@ -150,15 +150,65 @@ async def test_reading_hermes_title_goes_through_its_session_store(adapter):
     assert adapter._hermes_title("c-x") == (None, None)
 
 
-def test_hermes_session_database_offers_the_title_calls_we_read(tmp_path):
-    """The real Hermes class, not a stand-in: the two calls the adapter makes exist and mean what we assume."""
+def _real_title_store(tmp_path):
+    """A real Hermes store holding one session: through the storage interface (v1.1) or SessionDB (older)."""
+    try:
+        from persistence_assembly import open_persistence, profile_scope
+        from persistence.conversation.sessions import NewSession, TitleSource
+    except ImportError:
+        return None
+    store = open_persistence(profile_scope(home=tmp_path), eager=True)
+    store.sessions.create(NewSession(session_id="s1", source="winglet"))
+    return store, TitleSource
+
+
+def test_hermes_storage_interface_offers_the_title_calls_we_read(tmp_path):
+    """The real Hermes storage interface, not a stand-in: the two reads the adapter makes mean what we assume."""
+    made = _real_title_store(tmp_path)
+    if made is None:
+        pytest.skip("needs Hermes with the storage interface (v1.1 or later)")
+    store, TitleSource = made
+    try:
+        sessions = store.sessions
+        assert sessions.get_title("s1") is None and sessions.get_title_source("s1") is None
+        assert sessions.set_auto_title("s1", "can you check the", source=TitleSource.DERIVED)
+        assert (sessions.get_title("s1"), sessions.get_title_source("s1").value) == ("can you check the", "derived")
+        assert sessions.set_auto_title("s1", "Check the server logs", source=TitleSource.LLM)
+        assert (sessions.get_title("s1"), sessions.get_title_source("s1").value) == ("Check the server logs", "llm")
+    finally:
+        store.close()
+
+
+async def test_the_adapter_reads_a_real_hermes_title_through_the_storage_interface(adapter, tmp_path):
+    made = _real_title_store(tmp_path)
+    if made is None:
+        pytest.skip("needs Hermes with the storage interface (v1.1 or later)")
+    store, TitleSource = made
+    try:
+        store.sessions.set_auto_title("s1", "Rate limits on Claude", source=TitleSource.LLM)
+
+        class SessionStore:
+            def peek_session_id(self, key):
+                return {"the-key": "s1"}.get(key)
+
+            def _persistence_for_session_id(self, sid):
+                return store
+
+        adapter.gateway_runner = SimpleNamespace(session_store=SessionStore())
+        adapter._session_key = lambda chat_id: "the-key"
+        assert adapter._hermes_title("c-x") == ("Rate limits on Claude", "llm")
+    finally:
+        store.close()
+
+
+def test_older_hermes_session_database_offers_the_title_calls_we_read(tmp_path):
+    """Before v1.1: the real SessionDB class has the same two reads."""
     hermes_state = pytest.importorskip("hermes_state")
     db = hermes_state.SessionDB(tmp_path / "state.db")
+    if not callable(getattr(type(db), "get_session_title", None)):
+        pytest.skip("this Hermes keeps titles behind the storage interface")
     db.create_session("s1", source="winglet")
     assert db.get_session_title("s1") is None
-    assert db.get_session_title_source("s1") is None
-    assert db.set_auto_title("s1", "can you check the", source="derived")
-    assert (db.get_session_title("s1"), db.get_session_title_source("s1")) == ("can you check the", "derived")
     assert db.set_auto_title("s1", "Check the server logs", source="llm")
     assert (db.get_session_title("s1"), db.get_session_title_source("s1")) == ("Check the server logs", "llm")
 
