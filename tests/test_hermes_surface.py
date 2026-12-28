@@ -59,7 +59,8 @@ def _guarded(tree) -> set:
         if isinstance(node, ast.Try) and any(
                 h.type is None or "ImportError" in ast.dump(h.type) or "Exception" in ast.dump(h.type)
                 or "ModuleNotFoundError" in ast.dump(h.type) for h in node.handlers):
-            for child in node.body:
+            # The fallback in the handler is guarded too: when it fails as well the feature is off.
+            for child in node.body + [c for h in node.handlers for c in h.body]:
                 for inner in ast.walk(child):
                     if isinstance(inner, ast.ImportFrom):
                         out.add(id(inner))
@@ -163,3 +164,10 @@ def test_a_moved_module_that_is_really_gone_is_still_reported(tmp_path, monkeypa
     monkeypatch.setattr(sys.modules[__name__], "_root", lambda: tmp_path)
     gone = _missing({("tools.old", "x"): "x.py"})
     assert len(gone) == 1 and "gone" in gone[0]
+
+
+def test_an_old_location_tried_after_the_new_one_is_a_guarded_fallback():
+    tree = ast.parse("try:\n    from tools.new import x\nexcept ImportError:\n    from tools.old import x\n"
+                     "from tools.plain import y\n")
+    imports = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
+    assert [n.module for n in imports if id(n) in _guarded(tree)] == ["tools.new", "tools.old"]

@@ -437,7 +437,8 @@ def set_default_model(provider: str, model: str, *, confirm: bool = False) -> di
     try:
         from hermes_cli.web_server_config import _apply_model_assignment_sync, _prepare_main_assignment
         from hermes_cli.config import load_config
-        from hermes_cli.web_routers._common import _CONFIG_MUTATION_LOCK
+        from .hermes_compat import config_mutation_lock
+        _CONFIG_MUTATION_LOCK = config_mutation_lock()
     except Exception as exc:
         raise HermesUnavailable("model assignment unavailable") from exc
     if not confirm:

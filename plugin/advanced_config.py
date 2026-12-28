@@ -68,12 +68,12 @@ def put(data, path, value, *, reset=False):
 def dependencies():
     from hermes_cli import config
     from hermes_cli.web_server_config import CONFIG_SCHEMA
-    from hermes_cli.web_routers._common import _CONFIG_MUTATION_LOCK
+    from .hermes_compat import config_mutation_lock
     required = ("get_config_path", "require_readable_config_before_write", "load_config",
                 "atomic_config_replace", "validate_config_structure")
     if not all(callable(getattr(config, name, None)) for name in required):
         raise ImportError("Hermes does not offer safe configuration editing")
-    return config, CONFIG_SCHEMA, _CONFIG_MUTATION_LOCK
+    return config, CONFIG_SCHEMA, config_mutation_lock()
 
 
 def available():
