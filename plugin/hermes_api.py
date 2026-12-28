@@ -1487,13 +1487,13 @@ def change_routine(job_id: str, action: str, updates: Optional[dict] = None) -> 
 def routine_history_available() -> bool:
     try:
         from cron import executions, jobs
-        from hermes_state import SessionDB
+        from .hermes_compat import sessions_available
         from hermes_time import get_timezone_name
         return (all(callable(getattr(executions, k, None)) for k in ('list_executions', 'get_execution', '_owner_is_live'))
                 and all(callable(getattr(jobs, k, None)) for k in ('_current_cron_store', '_normalize_job_record', 'get_cron_output_dir'))
                 and isinstance(getattr(executions, 'MAX_TERMINAL_EXECUTIONS', None), int)
                 and hasattr(executions, 'EXECUTIONS_FILE')
-                and callable(get_timezone_name) and callable(getattr(SessionDB, 'list_cron_job_runs', None)))
+                and callable(get_timezone_name) and sessions_available())
     except Exception:
         return False
 
@@ -1512,7 +1512,7 @@ def routine_history_source(routine_id: Optional[str] = None) -> dict:
     from cron import executions
     from hermes_constants import get_hermes_home
     from hermes_time import get_timezone_name, now
-    from hermes_state import SessionDB
+    from .hermes_compat import session_reader
     if not routine_history_available(): raise HermesUnavailable('routine history unavailable')
     if routine_id is not None and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', routine_id):
         raise HermesRefused('Invalid routine identity.')
@@ -1588,8 +1588,7 @@ def routine_history_source(routine_id: Optional[str] = None) -> dict:
     sessions = []
     complete_sessions = True
     if (home / 'state.db').is_file():
-        db = SessionDB(db_path=home / 'state.db', read_only=True)
-        try:
+        with session_reader(home) as db:
             for job_id in selected:
                 limit = min(200, 500-len(sessions))
                 batch = db.list_cron_job_runs(job_id, limit=limit, offset=0)
@@ -1599,7 +1598,6 @@ def routine_history_source(routine_id: Optional[str] = None) -> dict:
                 if len(sessions) >= 500:
                     complete_sessions = False
                     break
-        finally: db.close()
     return {'jobs': jobs[:1000], 'complete_jobs': len(jobs) <= 1000, 'executions': records,
             'coverage_from': coverage_from, 'routine_id': routine_id, 'complete_records': complete_records, 'complete_executions': complete_executions, 'complete_outputs': complete_outputs, 'complete_sessions': complete_sessions, 'outputs': outputs, 'sessions': sessions, 'timezone': get_timezone_name() or str(now().tzinfo)}
 

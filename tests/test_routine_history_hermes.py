@@ -10,9 +10,24 @@ import pytest
 executions=pytest.importorskip('cron.executions')
 from cron import jobs
 from hermes_constants import set_hermes_home_override, reset_hermes_home_override
-from hermes_state import SessionDB
 from plugin import hermes_api
 from plugin.routine_history import RoutineHistory
+
+
+def make_session(home,session_id,source):
+    """A session record in the profile's real store: the storage interface (Hermes 1.1+) or SessionDB."""
+    try:
+        from persistence_assembly import open_persistence, profile_scope
+        from persistence.conversation.sessions import NewSession
+    except ImportError:
+        from hermes_state import SessionDB
+        db=SessionDB(db_path=home/'state.db')
+        db.create_session(session_id,source=source)
+        db.close()
+        return
+    store=open_persistence(profile_scope(home=home),eager=True)
+    try: store.sessions.create(NewSession(session_id=session_id,source=source))
+    finally: store.close()
 
 
 @pytest.fixture
@@ -33,10 +48,8 @@ def test_real_ledger_claim_running_finish_and_readonly_source(profile):
     first=hermes_api.routine_history_source(job['id'])
     assert first['executions'][0]['id']==run['id'] and first['executions'][0]['status']=='claimed'
     executions.mark_execution_running(run['id'])
-    db=SessionDB(db_path=profile/'state.db')
     session_id='cron_'+job['id']+'_20261025_100000'
-    db.create_session(session_id,source='cron')
-    db.close()
+    make_session(profile,session_id,'cron')
     output=jobs.save_job_output(job['id'],'# Cron Job: Ledger test\n\n## Prompt\n\nSynthetic prompt\n\n## Response\n\nSynthetic result')
     executions.finish_execution(run['id'],success=True,delivery_outcome='local')
     before=(profile/'cron/executions.db').read_bytes()
