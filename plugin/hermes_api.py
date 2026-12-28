@@ -2471,15 +2471,28 @@ def _session_row(row: dict) -> dict:
             "preview": preview[:200], "active": bool(row.get("is_active")), "pinned": bool(row.get("pinned"))}
 
 
+def _json_payload(result) -> dict:
+    """A route's answer as a dict: older Hermes returns the dict, Hermes 1.1 a JSON ``Response`` with an ETag."""
+    if isinstance(result, dict):
+        return result
+    body = getattr(result, "body", None)
+    if isinstance(body, (bytes, bytearray)):
+        return json.loads(bytes(body).decode("utf-8"))
+    raise HermesUnavailable("sessions list in an unknown shape")
+
+
 def list_sessions(limit: int, offset: int) -> dict:
     """The most recently active conversations first, across every platform and routine."""
     get_sessions = _router("sessions").get_sessions
     try:
         with _profile_scope():
             # Called directly, so every query parameter is passed: their defaults are FastAPI markers.
-            page = get_sessions(limit=limit, offset=offset, min_messages=1, archived="exclude", order="recent",
-                                source=None, sources=None, exclude_sources=None, cwd_prefix=None, full=False,
-                                profile=_BOT.get())
+            query = dict(limit=limit, offset=offset, min_messages=1, archived="exclude", order="recent",
+                         source=None, sources=None, exclude_sources=None, cwd_prefix=None, full=False,
+                         profile=_BOT.get())
+            if _accepts(get_sessions, ("request",)):
+                query["request"] = None  # Hermes 1.1 takes the HTTP request first; None means "no conditional GET"
+            page = _json_payload(get_sessions(**query))
     except Exception as exc:
         if isinstance(getattr(exc, "status_code", None), int):
             raise HermesRefused(_detail(exc)) from exc
