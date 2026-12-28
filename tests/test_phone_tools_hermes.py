@@ -115,3 +115,17 @@ async def test_pinned_stop_interrupt_cancels_waiting_phone_request(tmp_path,monk
         assert not bridge.pending
         assert any(e['type']=='phone_tool.cancel' for e in socket.events)
     finally:clear_session_vars(token);store.close()
+
+
+def test_the_interrupt_check_is_found_in_either_hermes_layout(monkeypatch):
+    import sys
+    import types
+    from plugin import hermes_compat
+    old = types.ModuleType("tools.interrupt")
+    old.is_interrupted = lambda: "old"
+    monkeypatch.setitem(sys.modules, "tools.context", None)  # import fails: older Hermes
+    monkeypatch.setitem(sys.modules, "tools.interrupt", old)
+    assert hermes_compat.is_interrupted()() == "old"
+    monkeypatch.setitem(sys.modules, "tools.interrupt", None)
+    with pytest.raises(ImportError):  # both missing: phone tools report themselves unavailable
+        hermes_compat.is_interrupted()

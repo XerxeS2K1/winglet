@@ -50,7 +50,8 @@ def invoke(tool, args, **kwargs):
         except RuntimeError:
             pass
         future = asyncio.run_coroutine_threadsafe(active._hub.phone_tools.request(device, chat, bot, tool, args), active._loop)
-        from tools.interrupt import is_interrupted
+        from .hermes_compat import is_interrupted
+        is_interrupted = is_interrupted()
         deadline = time.monotonic() + 125
         while True:
             if is_interrupted() or bool(getattr(kwargs.get("parent_agent"), "is_interrupted", False)):

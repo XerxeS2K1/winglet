@@ -126,3 +126,12 @@ def async_delegations():
     except ImportError:
         from tools.async_delegation import list_async_delegations, _LIVE_STATES  # before 1.1
     return list_async_delegations, _LIVE_STATES
+
+
+def is_interrupted():
+    """Hermes's "has /stop been pressed for this tool call" function."""
+    try:
+        from tools.context import is_interrupted  # Hermes 1.1
+    except ImportError:
+        from tools.interrupt import is_interrupted  # before 1.1
+    return is_interrupted
