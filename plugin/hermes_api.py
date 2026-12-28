@@ -2387,9 +2387,11 @@ async def start_mcp_sign_in(name: str, callback_url: str) -> dict:
             flow.mark_error("Started again", cancelled=True)
     if sum(not f.worker_done for f in _sign_ins.values()) >= _MAX_SIGN_INS:
         raise HermesRefused("Too many sign-ins are in progress. Try again in a few minutes.")
-    flow = DashboardOAuthFlow(flow_id=secrets.token_urlsafe(24), server_name=name, profile=_BOT.get(), hermes_home=home,
-                              redirect_uri=(cfg.get("oauth") or {}).get("redirect_uri") or callback_url,
-                              reconnect_live=True)
+    flow_args = dict(flow_id=secrets.token_urlsafe(24), server_name=name, hermes_home=home,
+                     redirect_uri=(cfg.get("oauth") or {}).get("redirect_uri") or callback_url, reconnect_live=True)
+    if _accepts(DashboardOAuthFlow, ("profile",)):  # before 1.1 the flow carried its profile; now only its home
+        flow_args["profile"] = _BOT.get()
+    flow = DashboardOAuthFlow(**flow_args)
     _sign_ins[flow.flow_id] = flow
     threading.Thread(target=_run_dashboard_mcp_oauth, args=(flow, cfg), daemon=True, name=f"winglet-mcp-{name}").start()
     try:
