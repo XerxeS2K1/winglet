@@ -49,6 +49,15 @@ class _StoreReader:
         return [run.as_cron_row() for run in runs]
 
 
+def session_row(db, session_id):
+    """One session as the plain row dict (``source``, ``hidden``, ...), or None. ``db`` is what Hermes hands out:
+    a SessionDB before 1.1 (``get_session``), a Persistence handle from 1.1 (``sessions.get``)."""
+    if hasattr(db, "get_session"):  # before 1.1; Persistence refuses unknown names with AttributeError
+        return db.get_session(session_id)
+    record = db.sessions.get(session_id)
+    return None if record is None else record.as_session_row()
+
+
 def sessions_available() -> bool:
     """Whether some way of reading session records exists: the storage interface, else SessionDB."""
     try:

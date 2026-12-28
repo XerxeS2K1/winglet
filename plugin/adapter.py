@@ -17,6 +17,7 @@ Config (``.env`` or ``config.yaml`` ``platforms.winglet.extra``):
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 from datetime import datetime, timezone
@@ -372,12 +373,17 @@ class WingletAdapter(BasePlatformAdapter):
             # owns separate storage and never adopts the user's dashboard rooms.
             from .rooms import Rooms
             from .rooms_hermes import build_worker
+            worker = None
             try:
                 worker = await asyncio.to_thread(build_worker, self, Path(store.path).parent / "rooms-runtime.sqlite", hub)
                 hub.rooms = Rooms(hub, worker, Path(store.path).parent / "rooms-meta.sqlite")
                 worker.start()
             except Exception:
                 logger.warning("[%s] hosted rooms unavailable on this Hermes", self.name, exc_info=True)
+                hub.rooms = None  # the rooms flags in /api/info stay off
+                if worker is not None:  # built but not running: release its store handle
+                    with contextlib.suppress(Exception):
+                        worker.stop(timeout=2)
 
             from gateway.platforms.shared_ingress import bind_listener
             # No access log: device tokens ride in WebSocket/media query strings and must not reach log files.

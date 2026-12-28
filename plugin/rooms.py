@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from .execution import redact
+from .rooms_hermes import accepted_payload, room_target
 
 _ID = re.compile(r'^[A-Za-z0-9._:-]{16,96}$')
 _MENTION = re.compile(r'@([A-Za-z0-9][A-Za-z0-9._:-]*)', re.I)
@@ -47,8 +48,17 @@ class Rooms:
         self.hub, self.worker, self.path = hub, worker, str(metadata_path)
         self.key = hub.store.secret('room_identity_key').encode()
         with self._db() as db:
-            from hermes_state_wal import apply_database_pragmas
-            apply_database_pragmas(db, db_label='rooms-meta.sqlite')
+            # Hermes 1.1 folded hermes_state_wal into sqlite_support; the old name only works through
+            # Hermes's compatibility finder. The pragmas are a tuning nicety, so a Hermes with neither is fine.
+            try:
+                from sqlite_support import apply_database_pragmas
+            except ImportError:
+                try:
+                    from hermes_state_wal import apply_database_pragmas
+                except ImportError:
+                    apply_database_pragmas = None
+            if apply_database_pragmas is not None:
+                apply_database_pragmas(db, db_label='rooms-meta.sqlite')
             db.executescript(_SCHEMA)
 
     @contextlib.contextmanager
@@ -101,12 +111,13 @@ class Rooms:
 
     def _state(self, row, device, db):
         from gateway.hosted_rooms import room_state
+        args, kwargs = room_target(self.worker)
         epochs = json.loads(row['epochs'])
-        latest = room_state(self.worker.db_path, room_id=epochs[-1])
+        latest = room_state(*args, room_id=epochs[-1], **kwargs)
         status = self.worker.status(epochs[-1])
         from gateway.hosted_room_driver import list_tasks
         turns = [{'profile':task['payload']['target_profile'], 'status':task['status']}
-                 for task in list_tasks(self.worker.db_path,room_id=epochs[-1])
+                 for task in list_tasks(*args, room_id=epochs[-1], **kwargs)
                  if task['status'] not in {'settled','failed','cancelled'}]
         seen = db.execute('SELECT epoch,seq FROM winglet_room_seen WHERE room=? AND device=?', (row['id'], device['id'])).fetchone()
         latest_cursor = [len(epochs)-1, latest['latest_seq']]
@@ -165,6 +176,7 @@ class Rooms:
 
     def log(self, device, room_id, epoch=0, after=0):
         from gateway.hosted_rooms import read_events
+        args, kwargs = room_target(self.worker)
         device = self._actor(device)
         with self._db() as db:
             row = self._room(db, device, room_id)
@@ -172,16 +184,16 @@ class Rooms:
         if epoch is None:
             from gateway.hosted_rooms import room_state
             epoch = len(epochs)-1
-            after = max(0,room_state(self.worker.db_path,room_id=epochs[epoch])['latest_seq']-100)
+            after = max(0,room_state(*args,room_id=epochs[epoch],**kwargs)['latest_seq']-100)
         try:
             epoch, after = int(epoch), int(after)
         except (TypeError, ValueError):
             raise RoomError('Invalid room cursor.', 400)
         if not 0 <= epoch < len(epochs) or after < 0:
             raise RoomError('Invalid room cursor.', 400)
-        page = read_events(self.worker.db_path, room_id=epochs[epoch], since_seq=after, limit=100)
+        page = read_events(*args, room_id=epochs[epoch], since_seq=after, limit=100, **kwargs)
         from gateway.hosted_rooms import room_state
-        roster = {m['member_id']:m for m in room_state(self.worker.db_path,room_id=epochs[epoch])['members']}
+        roster = {m['member_id']:m for m in room_state(*args,room_id=epochs[epoch],**kwargs)['members']}
         allowed = {'message.user', 'message.member', 'turn.failed', 'turn.cancelled',
                    'turn.settled', 'room.stop_requested', 'room.renamed', 'room.activity'}
         events = []
@@ -208,7 +220,7 @@ class Rooms:
         older = [epoch,max(0,after-100)] if after else None
         if older is None and epoch:
             from gateway.hosted_rooms import room_state
-            older = [epoch-1,max(0,room_state(self.worker.db_path,room_id=epochs[epoch-1])['latest_seq']-100)]
+            older = [epoch-1,max(0,room_state(*args,room_id=epochs[epoch-1],**kwargs)['latest_seq']-100)]
         return {'events': events, 'cursor': cursor, 'has_more': more, 'older':older}
 
     def mutate(self, device, action, room_id, body):
@@ -277,17 +289,16 @@ class Rooms:
                         # A crash can occur after upstream append/admission but before
                         # our receipt commits. Recognize that exact immutable event
                         # before applying the busy check to a retry.
-                        with sqlite3.connect(self.worker.db_path) as runtime_db:
-                            accepted = runtime_db.execute('SELECT payload_json FROM hosted_room_events WHERE room_id=? AND event_id=?',
-                                                          (active,event_id)).fetchone()
-                        if accepted and json.loads(accepted[0]) != payload:
+                        accepted = accepted_payload(self.worker, active, event_id)
+                        if accepted is not None and accepted != payload:
                             raise RoomError('That room event ID was used for another message.')
                         if not accepted and self.worker.status(active).get('working'):
                             raise RoomError('Wait for this room turn to finish or Stop it first.')
-                        state = hosted_rooms.room_state(self.worker.db_path, room_id=active)
-                        hosted_rooms.append_event(self.worker.db_path, room_id=active, event_id=event_id,
+                        args, kwargs = room_target(self.worker)
+                        state = hosted_rooms.room_state(*args, room_id=active, **kwargs)
+                        hosted_rooms.append_event(*args, room_id=active, event_id=event_id,
                             kind='message.user', actor={'kind':'user','id':'winglet:'+device['id']}, payload=payload,
-                            authority_gateway_id=state['authority_gateway_id'], authority_epoch=state['authority_epoch'])
+                            authority_gateway_id=state['authority_gateway_id'], authority_epoch=state['authority_epoch'], **kwargs)
                         self.worker.prepare_room(HostedRoomBinding(active,state['authority_gateway_id'],state['authority_epoch']))
                         self.worker.wakeup()
                         answer = {'accepted': True}
@@ -315,7 +326,8 @@ class Rooms:
                             self.worker.create_room(room_id=successor, name=title, members=members)
                             epochs.append(successor)
                         elif title != row['title']:
-                            hosted_rooms.rename_room(self.worker.db_path, room_id=active,event_id=event_id,name=title)
+                            args, kwargs = room_target(self.worker)
+                            hosted_rooms.rename_room(*args, room_id=active,event_id=event_id,name=title, **kwargs)
                         db.execute('UPDATE winglet_rooms SET title=?,members=?,epochs=?,archived=?,readers=?,revision=revision+1,updated_at=? WHERE id=?',
                             (title,json.dumps(members),json.dumps(epochs),int(archived),json.dumps(readers),time.time(),room_id))
                         answer = {'updated': True}
