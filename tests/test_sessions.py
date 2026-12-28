@@ -117,6 +117,8 @@ def _seed_real_store(home):
         from persistence.conversation.sessions import NewSession
         from persistence.conversation.messages import NewMessage  # noqa: F401
     except ImportError:
+        # Hermes before 1.1 keeps sessions in hermes_state; with neither there is no Hermes to test against.
+        pytest.importorskip("hermes_state", reason="needs a real Hermes session store")
         from hermes_state import SessionDB
         db = SessionDB()
         try:
