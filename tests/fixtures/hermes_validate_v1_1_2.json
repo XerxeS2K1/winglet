@@ -1,0 +1,74 @@
+{
+ "ok": false,
+ "checks": [
+  {
+   "name": "manifest",
+   "ok": true,
+   "detail": "plugin.yaml parses"
+  },
+  {
+   "name": "manifest fields",
+   "ok": true,
+   "detail": "name, version, description present"
+  },
+  {
+   "name": "requires_hermes",
+   "ok": true,
+   "detail": "spec '>=0.22.7' parses"
+  },
+  {
+   "name": "config schema",
+   "ok": true,
+   "detail": "not declared"
+  },
+  {
+   "name": "requires_env",
+   "ok": true,
+   "detail": "all entries UPPER_SNAKE"
+  },
+  {
+   "name": "oauth",
+   "ok": true,
+   "detail": "not declared"
+  },
+  {
+   "name": "loadable",
+   "ok": true,
+   "detail": "entry: __init__.py"
+  },
+  {
+   "name": "python dependencies",
+   "ok": true,
+   "detail": "4 requirements from manifest"
+  },
+  {
+   "name": "capability probe",
+   "ok": false,
+   "detail": "capability probe produced no result (exit 0): HERMES_VALIDATE_JSON:{\"tools\": [\"ask_bot\", \"make_bot\", \"phone_status\", \"phone_shared_note\", \"phone_location\", \"phone_contacts\", \"phone_calendar\"], \"memory_tools\": [], \"hooks\": [\"pre_llm_call\", \"on_session_end\", \"pre_tool_call\", \"post_tool_call\", \"subagent_start\", \"subagent_stop\", \"agent_loop_stopped\", \"pre_tool_call\"], \"middleware\": [], \"commands\": [\"winglet\"], \"providers\": [], \"trusted_inbound\": [], \"sdk\": null}"
+  },
+  {
+   "name": "built-in tool collisions",
+   "ok": true,
+   "detail": "no collisions"
+  },
+  {
+   "name": "security scan",
+   "ok": true,
+   "detail": "caution"
+  },
+  {
+   "name": "no core override",
+   "ok": true,
+   "detail": "no runtime rebinds of Hermes core"
+  }
+ ],
+ "warnings": [
+  "security scan caution: eval_string (entry-b056149c15c0ae36543551d6b35016ce.js:529), inline_shell_exec (entry-b056149c15c0ae36543551d6b35016ce.js:2724), inline_shell_exec (entry-b056149c15c0ae36543551d6b35016ce.js:2725), inline_shell_exec (index-1cd71c6b2c37f0de514ec4b9b68fc4e7.js:2), tunnel_service (tunnel.py:186), tunnel_service (tunnel.py:202), tunnel_service (tunnel.py:26), tunnel_service (tunnel.py:27), tunnel_service (tunnel.py:28), tunnel_service (tunnel.py:29), tunnel_service (tunnel.py:30), tunnel_service (tunnel.py:31), tunnel_service (tunnel.py:32), tunnel_service (tunnel.py:33), tunnel_service (tunnel.py:64), tunnel_service (tunnel.py:66), tunnel_service (tunnel.py:70), tunnel_service (tunnel.py:71), tunnel_service (tunnel.py:82), tunnel_service (tunnel.py:85), tunnel_service (tunnel.py:93)",
+  "private core imports (catalog rule 9: public surfaces only; these can break on any release): adapter.py:141 hermes_cli.profiles.read_profile_meta; adapter.py:180 cron.jobs.get_job; adapter.py:230 agent.i18n.t; adapter.py:388 gateway.platforms.shared_ingress.bind_listener; adapter.py:865 gateway.session.build_session_key; adapter.py:1023 tools.clarify_gateway; advanced_config.py:70 hermes_cli.web_server_config.CONFIG_SCHEMA; branching.py:306 agent.turn_context.extract_api_content_sidecar; bridge.py:104 tools.approval.list_gateway_approvals; context_insights_hermes.py:50 agent.model_metadata.estimate_messages_tokens_rough; and 159 more. Use ctx.* / documented plugin APIs, or open an issue for the seam you need.",
+  "private core attribute access (catalog rule 9: public surfaces only; these can break on any release): context_insights_hermes.py:41 self.runner._async_profile_scope_for_source; context_insights_hermes.py:42 self.runner._resolve_session_agent_runtime; context_insights_hermes.py:62 runner._is_session_running; context_insights_hermes.py:68 runner._async_profile_scope_for_source; context_insights_hermes.py:91 runner._async_profile_scope_for_source; context_insights_hermes.py:92 runner._resolve_session_agent_runtime; context_insights_hermes.py:130 self.runner._async_profile_scope_for_source; context_insights_hermes.py:131 self.runner._resolve_session_agent_runtime; context_insights_hermes.py:140 self.runner._async_profile_scope_for_source; context_insights_hermes.py:164 runner._is_session_running; and 2 more. Use ctx.* / documented plugin APIs, or open an issue for the seam you need."
+ ],
+ "isolation": {
+  "verdict": "in_process",
+  "host_ready": false
+ }
+}
