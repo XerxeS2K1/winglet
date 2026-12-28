@@ -957,7 +957,7 @@ class WingletAdapter(BasePlatformAdapter):
     def send_exec_approval(
         self, chat_id: str, command: str, session_key: str, description: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None, allow_permanent: bool = True, allow_session: bool = True,
-        smart_denied: bool = False, *, request_id: Optional[str] = None,
+        smart_denied: bool = False, *, request_id: Optional[str] = None, audience: str = "",
     ) -> Coroutine[Any, Any, SendResult]:
         """Capture the notified ID synchronously, then let Hermes render/schedule its prompt.
 
@@ -972,10 +972,12 @@ class WingletAdapter(BasePlatformAdapter):
             identity = bridge.notified_request_id(self, chat_id, session_key)
             if identity is not None:
                 metadata["approval_request_id"] = identity
+        # Hermes 1.1 names who may answer a request raised in a shared chat or room with ``audience``. Pass it on only
+        # when there is one: a Hermes before 1.1 neither sends it nor accepts it.
         return super().send_exec_approval(
             chat_id=chat_id, command=command, session_key=session_key, description=description,
             metadata=metadata, allow_permanent=allow_permanent, allow_session=allow_session,
-            smart_denied=smart_denied)
+            smart_denied=smart_denied, **({"audience": audience} if audience else {}))
 
     async def _send_exec_approval_prompt(self, prompt: ExecApprovalPrompt) -> SendResult:
         hub = self._hub

@@ -105,14 +105,9 @@ policy levels, the feature flag, every refusal, two-phone races and the resolve 
 `tests/test_chat_approval_bypass_hermes.py` runs it against the installed Hermes gate (real session
 keys, isolation, turning it off, the hardline floor and the window) and skips without Hermes.
 
-To check the handoff against an unmodified Hermes source checkout, set `HERMES_SOURCE` to its
-root and run:
-
-```bash
-HERMES_SOURCE=/path/to/hermes-agent pytest tests/test_hermes_approval_handoff.py -q
-```
-
-That optional test executes Hermes' actual notifier, prompt dataclass, and base send method with
-a worker thread and an event loop. Rendering and surrounding transport dependencies are doubled;
-it does not start a model or a complete gateway. It verifies card identity and Hermes' typed
-fallback, including command redaction. Without `HERMES_SOURCE`, this test is skipped.
+`tests/test_hermes_approval_handoff.py` runs Hermes' own turn runner, base send method and prompt class
+against the real `WingletAdapter` (nothing is copied from source text). It needs an importable Hermes 1.1 or
+later, such as the one the gateway runs on, and is skipped without one. Only the run context (chat, session,
+loop scheduling) and the pending-approval list are doubled; it starts no model, gateway or phone. It verifies
+card identity, Hermes' typed fallback, command redaction, and that the `audience` Hermes 1.1 passes for
+shared chats and rooms is accepted.
