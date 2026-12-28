@@ -54,6 +54,15 @@ reported as off in `/api/info` (`features`), the app hides it, and nothing else 
 | Voice | `tools.voice_mode` and `tools.tts_tool` |
 | Routine history | `cron.executions` and `hermes_state.SessionDB` |
 
+## Hermes's own plugin check
+
+`python scripts/check_hermes_validate.py` runs `hermes plugins validate plugin --json` (read-only, about a minute) and
+fails when any of its checks fails or when Winglet uses more private Hermes code than `scripts/hermes_validate_baseline.json`
+records (169 private imports and 12 private attributes on Hermes v1.1.2). Those uses are what broke on v1.1; lower the
+baseline in the same change that removes one. It is not yet a step in `ci.yml`: on the scratch Hermes v1.1.2 environment
+used for these tests its capability-probe check fails (that environment relaunches itself while Hermes loads), so it
+has not been seen to pass on a clean install. Add it to the `hermes` job once it does.
+
 ## If something stops working after a Hermes update
 
 1. Open the server log and look for lines starting `[winglet]`; they say what was turned off and why.
