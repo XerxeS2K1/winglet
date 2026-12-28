@@ -23,9 +23,18 @@ def hermes(tmp_path, monkeypatch):
     (tmp_path / "home").mkdir()
     (tmp_path / "home" / "config.yaml").write_text("platform_toolsets:\n  winglet: [web, todo]\n")
     from hermes_cli import config as config_module
-    from hermes_cli import tools_config
-    monkeypatch.setattr(tools_config, "_get_plugin_toolset_keys", lambda: {"shell_plugin"})
-    monkeypatch.setattr(tools_config, "_xai_credentials_present", lambda: True)
+    # Hermes 1.1 resolves toolsets in tools.toolsets; before that the same two helpers were looked up in
+    # hermes_cli.tools_config. Patch every module that has them, so the one the resolver reads is covered.
+    import importlib
+    patched = 0
+    for name in ("tools.toolsets", "hermes_cli.tools_config"):
+        module = importlib.import_module(name)
+        for helper, value in (("_get_plugin_toolset_keys", lambda: {"shell_plugin"}),
+                              ("_xai_credentials_present", lambda: True)):
+            if hasattr(module, helper):
+                monkeypatch.setattr(module, helper, value)
+                patched += 1
+    assert patched >= 2, "found no toolset helper to stand in for"
     return config_module.load_config()
 
 
