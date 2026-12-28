@@ -9,9 +9,16 @@ Only these two are redirected. `HERMES_HOME`/`HOME` are left alone because other
 resolve real paths through them and break when they move.
 """
 
+import os
 from pathlib import Path
 
 import pytest
+
+# Hermes v1.1.2 re-executes the process (os.execv under its own interpreter) the first time anything
+# imports `hermes_bootstrap`, unless this switch is set. Inside pytest that replaced the test run
+# mid-file: exit 1 and no summary. Hermes's own conftest sets the same switch. It must be set before
+# any test module imports Hermes, so it lives at import time here. Older Hermes ignores it.
+os.environ["HERMES_DISABLE_LAZY_INSTALLS"] = "1"
 
 
 @pytest.fixture(autouse=True)
