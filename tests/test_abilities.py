@@ -673,7 +673,8 @@ def test_a_sign_in_only_accepts_its_own_state(monkeypatch):
     assert hermes_api.finish_mcp_sign_in("notion", code=None, state="s3", error="access_denied", iss=None) == "denied"
 
 
-def test_the_default_model_switch_uses_hermes_config_mutation_lock(monkeypatch):
+@pytest.mark.parametrize("layout", ["hermes_1_1", "before_1_1"])
+def test_the_default_model_switch_uses_hermes_config_mutation_lock(monkeypatch, layout):
     import contextlib
     import sys
     import types
@@ -698,12 +699,23 @@ def test_the_default_model_switch_uses_hermes_config_mutation_lock(monkeypatch):
         return {"provider": "openai", "model": "gpt-test"}
 
     web_config._apply_model_assignment_sync = apply
-    common = types.ModuleType("hermes_cli.web_routers._common")
-    common._CONFIG_MUTATION_LOCK = Lock()
-    for name, module in [("hermes_cli", types.ModuleType("hermes_cli")), ("hermes_cli.config", config),
-                         ("hermes_cli.web_server_config", web_config),
-                         ("hermes_cli.web_routers", types.ModuleType("hermes_cli.web_routers")),
-                         ("hermes_cli.web_routers._common", common)]:
+    # Hermes 1.1 keeps the lock in hermes_cli.config_backend; before that it was in web_routers._common. Fake only
+    # the module for the layout under test and remove the other, so a real module already imported by an
+    # earlier test cannot supply the lock instead (that made this test pass or fail by test order).
+    modules = [("hermes_cli", types.ModuleType("hermes_cli")), ("hermes_cli.config", config),
+               ("hermes_cli.web_server_config", web_config),
+               ("hermes_cli.web_routers", types.ModuleType("hermes_cli.web_routers"))]
+    if layout == "hermes_1_1":
+        backend = types.ModuleType("hermes_cli.config_backend")
+        backend.CONFIG_MUTATION_LOCK = Lock()
+        modules.append(("hermes_cli.config_backend", backend))
+        monkeypatch.delitem(sys.modules, "hermes_cli.web_routers._common", raising=False)
+    else:
+        common = types.ModuleType("hermes_cli.web_routers._common")
+        common._CONFIG_MUTATION_LOCK = Lock()
+        modules.append(("hermes_cli.web_routers._common", common))
+        monkeypatch.delitem(sys.modules, "hermes_cli.config_backend", raising=False)
+    for name, module in modules:
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setattr(hermes_api, "_profile_scope", contextlib.nullcontext)
 
