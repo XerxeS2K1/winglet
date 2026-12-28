@@ -353,7 +353,10 @@ def test_real_prompt_submit_dispatches_isolated_room_session_without_a_provider(
         for index,handle in enumerate(('main','main','ops','ops')):
             scoped.mutate(owner,'send',rid,{'operation_id':f'real-submit-turn-{index}-123','revision':1,'text':f'@{handle} inspect this isolated room'})
             wait_for(lambda:len(calls)>index)
-            wait_for(lambda:not scoped.state(owner,rid)['driver']['working'])
+            # Wait for the recorded reply, not only for the driver to report idle: a new message sent while the
+            # last reply is still being recorded cancels that turn in Hermes 1.1 (failed on a busy machine).
+            wait_for(lambda:sum(e['kind']=='message.member' for e in scoped.log(owner,rid)['events'])==index+1
+                     and not scoped.state(owner,rid)['driver']['working'])
         assert len(calls)==4 and all(source=='bot_room' for _,source,_ in calls)
         assert calls[0][0]==calls[1][0] and calls[2][0]==calls[3][0]
         assert calls[0][0]!=calls[2][0]
