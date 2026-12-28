@@ -10,7 +10,6 @@ pytest.importorskip('tools.process_registry',reason='requires the real pinned He
 from tools.process_registry import ProcessRegistry
 from gateway.config import GatewayConfig
 from gateway.session import SessionStore
-from hermes_state import SessionDB
 from plugin.processes import HermesProcesses, ProcessRefused, Processes, sanitized
 
 
@@ -20,11 +19,20 @@ def real(tmp_path,monkeypatch):
     monkeypatch.setenv('HERMES_HOME',str(home))
     monkeypatch.setenv('HERMES_SESSION_ID','parent')
     monkeypatch.setenv('HERMES_DISABLE_LAZY_INSTALLS','1')
-    db=SessionDB(db_path=tmp_path/'state.db')
-    for sid,parent in [('parent',None),('other',None),('child','parent')]:
-        db.create_session(sid,source='telegram',parent_session_id=parent)
     store=SessionStore(sessions_dir=tmp_path/'sessions',config=GatewayConfig())
-    store._db=db
+    rows=[('parent',None),('other',None),('child','parent')]
+    if getattr(store,'persistence',None) is not None:   # Hermes 1.1+: the storage interface
+        from persistence.conversation.sessions import NewSession, SessionLineageKind
+        for sid,parent in rows:
+            store.persistence.sessions.create(NewSession(session_id=sid,source='telegram',parent_session_id=parent,
+                lineage_kind=SessionLineageKind.NONE if parent is None else SessionLineageKind.BRANCH))
+        db=store.persistence
+    else:                                                # older Hermes: a session database
+        from hermes_state import SessionDB
+        db=SessionDB(db_path=tmp_path/'state.db')
+        for sid,parent in rows:
+            db.create_session(sid,source='telegram',parent_session_id=parent)
+        store._db=db
     key='agent:main:telegram:dm:general'
     store.peek_session_id=lambda wanted:'parent' if wanted==key else 'other'
     registry=ProcessRegistry()

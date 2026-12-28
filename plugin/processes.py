@@ -83,20 +83,22 @@ class HermesProcesses:
 
     @property
     def registry(self):
-        from tools.process_registry import process_registry
-        return process_registry
+        from .hermes_compat import process_registry_module
+        return process_registry_module().process_registry
 
     def available(self) -> bool:
         try:
             from agent.redact import redact_sensitive_text
             from tools.ansi_strip import strip_ansi
-            from tools.process_registry import ProcessSession
+            from .hermes_compat import process_registry_module, session_store_can_trace_parents
+            ProcessSession = process_registry_module().ProcessSession
             registry, store = self.registry, self.store
             fields = ProcessSession.__dataclass_fields__
             return (all(name in fields for name in ('parent_session_id', 'session_key', 'host_start_time', 'total_output_chars', '_lock'))
                     and callable(redact_sensitive_text) and callable(strip_ansi) and store is not None
                     and all(callable(getattr(store, name, None)) for name in
-                            ("peek_session_id", "_follow_reroutes", "_compression_tip_for_session_id", "_db_for_key"))
+                            ("peek_session_id", "_follow_reroutes", "_compression_tip_for_session_id"))
+                    and session_store_can_trace_parents(store)
                     and all(callable(getattr(registry, name, None)) for name in ("list_sessions", "get", "kill_process"))
                     and "consume_output" in inspect.signature(registry.kill_process).parameters)
         except Exception:
@@ -116,7 +118,7 @@ class HermesProcesses:
         if process.session_key != scope.key or not process.parent_session_id:
             return False
         sid = process.parent_session_id
-        db = self.store._db_for_key(scope.key)
+        from .hermes_compat import session_parent
         seen = set()
         for _ in range(16):
             if not sid or sid in seen:
@@ -124,8 +126,7 @@ class HermesProcesses:
             seen.add(sid)
             if self.canonical(sid) == scope.session_id:
                 return True
-            row = db.get_session(sid) if db is not None else None
-            sid = (row or {}).get("parent_session_id")
+            sid = session_parent(self.store, scope.key, sid)
         return False
 
     def get(self, process_id: str):

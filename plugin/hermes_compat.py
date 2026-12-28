@@ -85,3 +85,35 @@ def session_reader(home):
         return
     with open_persistence_reader(path) as store:
         yield _StoreReader(store, SessionWindow)
+
+
+def process_registry_module():
+    """The module holding Hermes's background-process registry."""
+    try:
+        import terminal_backends.process_registry as module  # Hermes 1.1
+    except ImportError:
+        import tools.process_registry as module  # before 1.1
+    return module
+
+
+def process_checkpoint_path():
+    """Where Hermes writes its crash-recovery list of background processes for the active profile."""
+    module = process_registry_module()
+    path = getattr(module, "_checkpoint_path", None)  # Hermes 1.1: resolved per call, per profile
+    return path() if callable(path) else module.CHECKPOINT_PATH  # before 1.1: one module constant
+
+
+def session_parent(store, key, session_id):
+    """The parent session id of ``session_id``, from a gateway session store; None when there is none or unknown."""
+    handle = getattr(store, "_persistence_for_key", None)
+    if callable(handle):  # Hermes 1.1: the storage interface
+        persistence = handle(key)
+        record = persistence.sessions.get(session_id) if persistence is not None else None
+        return getattr(record, "parent_session_id", None)
+    getter = getattr(store, "_db_for_key", None)  # before 1.1: the session database
+    db = getter(key) if callable(getter) else None
+    return ((db.get_session(session_id) if db is not None else None) or {}).get("parent_session_id")
+
+
+def session_store_can_trace_parents(store) -> bool:
+    return any(callable(getattr(store, name, None)) for name in ("_persistence_for_key", "_db_for_key"))
