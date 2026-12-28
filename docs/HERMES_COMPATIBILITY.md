@@ -7,7 +7,8 @@ Hermes versions this fork is checked against and what stops working on an older 
 
 | Hermes | How it is checked | Result |
 | --- | --- | --- |
-| **v0.23.0** (pinned) | The `CI` workflow installs this exact release and runs the whole test suite on every push to `main` and `integration/dev-all`, and on every pull request. A run by hand on 6 Nov 2026 at `7b47f12` gave 976 passed, 2 failed, 1 skipped; the two that failed are rooms tests that start a real Hermes session and reproduce on the untouched base. | Runs live on the maintainer's server |
+| **v1.1.2** (pinned) | The `CI` workflow installs this exact release (`d8778557d325`) and runs the whole test suite on every push to `main` and `integration/dev-all`, and on every pull request. Run by hand on a local copy of it, one test file at a time: every file passes. Not yet run on GitHub Actions or live on the maintainer's server. | Passes locally |
+| v0.23.0 | Was the `CI` pin until Hermes 1.1 support. Runs live on the maintainer's server. | Worked |
 | v0.22.7 | Was the `CI` pin until 6 Nov 2026. | Worked |
 | **`main`** (latest) | The `Hermes main check` workflow runs the same suite every Monday, and by hand. | Last hand run 6 Nov 2026: green |
 | v0.22.5 | Ran live on the maintainer's server until the move to v0.22.7 (and then v0.23.0). | Worked |
