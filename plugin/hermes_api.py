@@ -90,7 +90,8 @@ def speech_available() -> bool:
     """Whether this Hermes has the two functions the voice loop calls. A missing one leaves the
     capability false rather than half-working."""
     try:
-        from tools.voice_mode import transcribe_recording
+        from .hermes_compat import transcribe_recording
+        transcribe_recording = transcribe_recording()
         from tools.tts_tool import text_to_speech_tool
     except Exception:
         logger.debug("[winglet] speech functions unavailable")
@@ -119,7 +120,8 @@ class SpeechBackend:
         """Configured provider names for the app's explicit provider choice (never secrets)."""
         out = {"stt": {"provider": ""}, "tts": {"provider": ""}}
         try:
-            from tools.transcription_tools import _get_provider as stt_provider, _load_stt_config
+            from .hermes_compat import stt_provider_functions
+            stt_provider, _load_stt_config = stt_provider_functions()
             with _profile_scope():
                 out["stt"]["provider"] = str(stt_provider(_load_stt_config()) or "")
         except Exception:
@@ -138,8 +140,8 @@ class SpeechBackend:
 
         def run() -> dict:
             with _profile_scope():
-                from tools.voice_mode import transcribe_recording
-                return transcribe_recording(path)
+                from .hermes_compat import transcribe_recording
+                return transcribe_recording()(path)
 
         try:
             result = await asyncio.to_thread(run)

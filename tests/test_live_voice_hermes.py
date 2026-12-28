@@ -1,14 +1,37 @@
 """Test actual Hermes speech wrappers with disposable providers, without network or personal profiles."""
 import contextlib
+import importlib
+import importlib.util
 import wave
 
 import pytest
 
 
+def _stt_module():
+    """Hermes 1.1 keeps speech-to-text in `speech.transcription.transcriber`; older Hermes in `tools`."""
+    for name in ("speech.transcription.transcriber", "tools.transcription_tools"):
+        try:
+            return importlib.import_module(name)
+        except ImportError:
+            continue
+    pytest.skip("needs Hermes speech-to-text")
+
+
+def _need_voice_mode():
+    for name in ("speech.voice.mode", "tools.voice_mode"):
+        if importlib.util.find_spec(name.split(".")[0]) is not None:
+            try:
+                importlib.import_module(name)
+                return
+            except ImportError:
+                continue
+    pytest.skip("needs Hermes voice mode")
+
+
 async def test_real_hermes_speech_wrappers_and_cleanup(monkeypatch, tmp_path):
-    stt = pytest.importorskip("tools.transcription_tools")
+    stt = _stt_module()
     tts = pytest.importorskip("tools.tts_tool")
-    pytest.importorskip("tools.voice_mode")
+    _need_voice_mode()
     from plugin import hermes_api
 
     monkeypatch.setattr(hermes_api, "_profile_scope", contextlib.nullcontext)
@@ -43,8 +66,8 @@ async def test_real_hermes_speech_wrappers_and_cleanup(monkeypatch, tmp_path):
 
 
 async def test_real_hermes_filtered_silence_is_success(monkeypatch, tmp_path):
-    stt = pytest.importorskip("tools.transcription_tools")
-    pytest.importorskip("tools.voice_mode")
+    stt = _stt_module()
+    _need_voice_mode()
     from plugin import hermes_api
 
     monkeypatch.setattr(hermes_api, "_profile_scope", contextlib.nullcontext)

@@ -15,3 +15,21 @@ def config_mutation_lock():
     except ImportError:
         from hermes_cli.web_routers._common import _CONFIG_MUTATION_LOCK  # before 1.1
         return _CONFIG_MUTATION_LOCK
+
+
+def transcribe_recording():
+    """Hermes's "transcribe one recording" function."""
+    try:
+        from speech.voice.mode import transcribe_recording  # Hermes 1.1
+    except ImportError:
+        from tools.voice_mode import transcribe_recording  # before 1.1
+    return transcribe_recording
+
+
+def stt_provider_functions():
+    """(provider-name function, config loader) for speech-to-text."""
+    try:
+        from speech.transcription.transcriber import _get_provider, _load_stt_config  # Hermes 1.1
+    except ImportError:
+        from tools.transcription_tools import _get_provider, _load_stt_config  # before 1.1
+    return _get_provider, _load_stt_config
