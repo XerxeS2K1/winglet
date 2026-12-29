@@ -38,7 +38,7 @@ class PublishedRooms:
     def __init__(self, hub, worker, path):
         self.worker = worker
 
-    def close(self):
+    async def close(self):
         pass
 
 
