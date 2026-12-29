@@ -7,7 +7,8 @@ Hermes versions this fork is checked against and what stops working on an older 
 
 | Hermes | How it is checked | Result |
 | --- | --- | --- |
-| **v0.23.0** (pinned) | The `CI` workflow installs this exact release and runs the whole test suite on every push to `main` and `integration/dev-all`, and on every pull request. A run by hand on 6 Nov 2026 at `7b47f12` gave 976 passed, 2 failed, 1 skipped; the two that failed are rooms tests that start a real Hermes session and reproduce on the untouched base. | Runs live on the maintainer's server |
+| **v1.1.2** (pinned) | The `CI` workflow installs this exact release (`d8778557d325`) and runs the whole test suite on every push to `main` and `integration/dev-all`, and on every pull request. Run by hand on a local copy of it, one test file at a time: every file passes. Not yet run on GitHub Actions or live on the maintainer's server. | Passes locally |
+| v0.23.0 | Was the `CI` pin until Hermes 1.1 support. Runs live on the maintainer's server. | Worked |
 | v0.22.7 | Was the `CI` pin until 6 Nov 2026. | Worked |
 | **`main`** (latest) | The `Hermes main check` workflow runs the same suite every Monday, and by hand. | Last hand run 6 Nov 2026: green |
 | v0.22.5 | Ran live on the maintainer's server until the move to v0.22.7 (and then v0.23.0). | Worked |
@@ -50,8 +51,35 @@ reported as off in `/api/info` (`features`), the app hides it, and nothing else 
 | `checkpoints`, `checkpoint_restore` | `tools.checkpoint_manager` (and its `restore`) |
 | `sessions` | Session listing and search on the gateway runner |
 | Member tool limits | The step that caps a turn's tools. If it is missing, members' messages are refused rather than sent unlimited. |
-| Voice | `tools.voice_mode` and `tools.tts_tool` |
-| Routine history | `cron.executions` and `hermes_state.SessionDB` |
+| Voice | `speech.voice.mode` (before Hermes 1.1: `tools.voice_mode`) and `tools.tts_tool` |
+| Routine history | `cron.executions` and Hermes's storage interface (`persistence_assembly`, `sessions.list_cron_job_runs(job_id, SessionWindow)`; before Hermes 1.1: `hermes_state.SessionDB`). On Hermes 1.1 a run is filed under a `local-*` session id and found through its scheduler admission (`cron:<job>:<execution>`); a test records one that way and checks it shows up. Hermes lists only a run's first session, so a run whose session was later compressed links to the first one. |
+| Chat titles (a new chat takes the name Hermes gives its session) | The gateway session store's per-session storage handle (`_persistence_for_session_id`, then `sessions.get_title` and `get_title_source`); before Hermes 1.1: the session database's `get_session_title`. Hermes has no public read on the gateway session store, so the private handle stays; a test reads a title through Hermes's real `SessionStore`. If neither exists the chat simply keeps its own name. |
+
+## Upgrading to Hermes 1.1 with rooms you already have
+
+Hermes 1.1 keeps room history in its own store (a folder beside `rooms-runtime.sqlite` in the plugin data
+folder). Rooms made before 1.1 have their messages only in the old `rooms-runtime.sqlite`, while
+`rooms-meta.sqlite` still lists them. The first time Winglet starts on Hermes 1.1 it copies those messages across:
+
+- **Nothing is deleted or changed.** `rooms-runtime.sqlite` is opened read-only, so going back to an older Hermes
+  still works.
+- **It runs once.** Each room gets a row in the `winglet_room_legacy_import` table of `rooms-meta.sqlite`
+  (`done`, `present`, `absent`, or `failed`). `done`, `present` and `absent` are final. Running it again adds
+  nothing; a room is copied whole or not at all.
+- **If it fails** (for example the old file is damaged), the plugin still starts. The room stays in the list with
+  `history_unavailable` set, opening it or sending to it answers 409 "could not be carried over yet", and the copy
+  is tried again at the next start. Check the gateway log for "legacy import".
+- To see where you are: `sqlite3 <plugin-data>/winglet/rooms-meta.sqlite 'select * from winglet_room_legacy_import'`.
+
+## Hermes's own plugin check
+
+`python scripts/check_hermes_validate.py` runs `hermes plugins validate plugin --json` (read-only, about a minute) and
+fails when any of its checks fails or when Winglet uses more private Hermes code than `scripts/hermes_validate_baseline.json`
+records (169 private imports and 12 private attributes on Hermes v1.1.2). Those uses are what broke on v1.1; lower the
+baseline in the same change that removes one. It runs as a step of the `hermes` job in `ci.yml`. Run by hand against the scratch Hermes v1.1.2 environment (with
+`HERMES_DISABLE_LAZY_INSTALLS=1` and an empty `HERMES_HOME`) it exits 0. It used to fail the "capability probe" check
+because loading the plugin imported Hermes's server module, which replaces `sys.stdout`; the plugin no longer does that
+while it loads.
 
 ## If something stops working after a Hermes update
 

@@ -12,7 +12,7 @@ from gateway.platforms.base import Platform,SessionSource
 from gateway.turn_lease import SessionTurnLeaseRegistry
 from gateway.slash_commands_status import GatewayStatusCommandsMixin
 from gateway.slash_commands_session import GatewaySessionCommandsMixin
-from hermes_state import SessionDB
+from hermes_session_db import session_db
 from plugin.hub import Hub
 from plugin.store import Store
 from plugin.context_insights_hermes import ContextBridge
@@ -24,11 +24,11 @@ from plugin.context_insights import ContextInsights
 def real(tmp_path,monkeypatch):
     home=tmp_path/'home';home.mkdir()
     monkeypatch.setenv('HERMES_HOME',str(home));monkeypatch.setenv('HERMES_DISABLE_LAZY_INSTALLS','1')
-    db=SessionDB(tmp_path/'state.db')
+    sessions=SessionStore(sessions_dir=tmp_path/'sessions',config=GatewayConfig())
+    db=session_db(sessions,tmp_path/'state.db')
     db.create_session('current',source='telegram',model='sample-model')
     db.append_message('current','user','Do not return this private prompt',platform_message_id='user1')
     db.append_message('current','assistant','A short answer')
-    sessions=SessionStore(sessions_dir=tmp_path/'sessions',config=GatewayConfig());sessions._db=db
     key='agent:main:telegram:dm:general'
     source=SessionSource(platform=Platform.TELEGRAM,chat_id='general',chat_type='dm',user_id='fixture')
     entry=sessions.get_or_create_session(source);entry.session_id='current';sessions._save()

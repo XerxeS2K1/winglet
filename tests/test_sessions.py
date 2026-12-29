@@ -104,21 +104,46 @@ hermes = pytest.mark.skipif(importlib.util.find_spec("hermes_cli") is None
 
 
 @hermes
+def _seed_real_store(home):
+    """One telegram session with a title and four messages, written through the storage interface
+    (Hermes 1.1 and later) or, on older Hermes, through SessionDB."""
+    messages = [("user", "Find flights to Lisbon in May", {}),
+                ("assistant", "", {"tool_calls": [{"id": "c1", "type": "function",
+                                                   "function": {"name": "web_search", "arguments": "{}"}}]}),
+                ("tool", "3 results", {"tool_name": "web_search", "tool_call_id": "c1"}),
+                ("assistant", "Here are three options.", {})]
+    try:
+        from persistence_assembly import open_persistence, profile_scope
+        from persistence.conversation.sessions import NewSession
+        from persistence.conversation.messages import NewMessage  # noqa: F401
+    except ImportError:
+        # Hermes before 1.1 keeps sessions in hermes_state; with neither there is no Hermes to test against.
+        pytest.importorskip("hermes_state", reason="needs a real Hermes session store")
+        from hermes_state import SessionDB
+        db = SessionDB()
+        try:
+            db.create_session("trip-1", "telegram")
+            db.set_session_title("trip-1", "Trip to Lisbon")
+            for role, content, extra in messages:
+                db.append_message("trip-1", role, content, **extra)
+        finally:
+            db.close()
+        return
+    store = open_persistence(profile_scope(home=home), eager=True)
+    try:
+        store.sessions.create(NewSession(session_id="trip-1", source="telegram"))
+        store.sessions.set_title("trip-1", "Trip to Lisbon")
+        for role, content, extra in messages:
+            store.messages.append("trip-1", NewMessage(role=role, content=content,
+                                                        **{k: tuple(v) if k == "tool_calls" else v for k, v in extra.items()}))
+    finally:
+        store.close()
+
+
 async def test_real_hermes_sessions(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
     (tmp_path / "home").mkdir()
-    from hermes_state import SessionDB
-    db = SessionDB()
-    try:
-        db.create_session("trip-1", "telegram")
-        db.set_session_title("trip-1", "Trip to Lisbon")
-        db.append_message("trip-1", "user", "Find flights to Lisbon in May")
-        db.append_message("trip-1", "assistant", "", tool_calls=[{"id": "c1", "type": "function",
-                          "function": {"name": "web_search", "arguments": "{}"}}])
-        db.append_message("trip-1", "tool", "3 results", tool_name="web_search", tool_call_id="c1")
-        db.append_message("trip-1", "assistant", "Here are three options.")
-    finally:
-        db.close()
+    _seed_real_store(tmp_path / "home")
     assert hermes_api.sessions_available()
     page = hermes_api.list_sessions(30, 0)
     assert page["total"] == 1 and page["sessions"][0]["title"] == "Trip to Lisbon"
@@ -131,3 +156,36 @@ async def test_real_hermes_sessions(tmp_path, monkeypatch):
                      ("tool", "web_search"), ("assistant", "Here are three options.")]
     with pytest.raises(hermes_api.HermesRefused):
         await hermes_api.session_transcript("missing")
+
+
+def _stand_in_router(monkeypatch, get_sessions):
+    import types
+    router = types.SimpleNamespace(get_sessions=get_sessions)
+    monkeypatch.setattr(hermes_api, "_router", lambda name: router)
+    monkeypatch.setattr(hermes_api, "_profile_scope", __import__("contextlib").nullcontext)
+
+
+def test_a_hermes_1_1_sessions_route_taking_the_request_and_returning_a_response(monkeypatch):
+    import json
+    seen = {}
+
+    class Response:  # what Hermes 1.1 returns: JSON bytes with an ETag, not a dict
+        body = json.dumps({"sessions": [{"id": "a", "title": "T"}], "total": 1}).encode()
+
+    def get_sessions(request, limit, offset, min_messages, archived, order, source, sources, exclude_sources,
+                     cwd_prefix, full, profile):
+        seen["request"] = request
+        return Response()
+
+    _stand_in_router(monkeypatch, get_sessions)
+    page = hermes_api.list_sessions(5, 0)
+    assert seen == {"request": None} and page["total"] == 1 and page["sessions"][0]["id"] == "a"
+
+
+def test_an_older_sessions_route_without_a_request_argument_still_works(monkeypatch):
+    def get_sessions(limit, offset, min_messages, archived, order, source, sources, exclude_sources, cwd_prefix,
+                     full, profile):
+        return {"sessions": [{"id": "b"}], "total": 1}
+
+    _stand_in_router(monkeypatch, get_sessions)
+    assert hermes_api.list_sessions(5, 0)["sessions"][0]["id"] == "b"

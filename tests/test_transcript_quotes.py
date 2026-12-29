@@ -136,7 +136,7 @@ def test_real_hermes_preserves_exact_partial_reply_context():
     from gateway.platforms.base import Platform
     selected='A seedling 🌱 needs care.\nprint("water daily")'
     event=SimpleNamespace(reply_to_text=selected,reply_to_message_id='source',reply_to_is_own_message=True)
-    result=inbound.GatewayInboundMixin._prepend_inbound_reply_context(event,SimpleNamespace(platform=Platform.TELEGRAM),'Why?')
+    result=inbound.GatewayInboundMixin._prepend_inbound_reply_context(event,SimpleNamespace(platform=Platform.TELEGRAM,chat_id='c1'),'Why?')
     assert selected in result and result.endswith('Why?')
     assert 'unselected source text' not in result
 

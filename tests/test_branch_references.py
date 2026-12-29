@@ -42,7 +42,7 @@ def test_the_compatibility_page_describes_what_the_ci_pin_really_runs():
     ci = workflow("ci.yml")
     triggers = ci.get(True) or ci.get("on")
     assert triggers["push"]["branches"] == ["main", "integration/dev-all"] and "pull_request" in triggers     # what the page now says
-    row = next(line for line in text.splitlines() if line.startswith("| **v0.23.0**"))
+    row = next(line for line in text.splitlines() if line.startswith("| **v") and "(pinned)" in line)
     assert "every push to `main` and `integration/dev-all`, and on every pull request" in row
     assert "every push to `integration/dev-all`." not in row
 

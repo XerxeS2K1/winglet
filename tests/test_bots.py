@@ -172,6 +172,9 @@ async def test_activity_reads_canonical_queue_not_stale_receipts(client, hub, tm
     import sqlite3
     from plugin import hermes_api
     control = pytest.importorskip("gateway.control_socket")
+    # The gateway has gateway.session loaded long before any phone connects. Hermes 1.1 takes about 1.5 seconds to import
+    # it cold, which is longer than the hub waits for the first activity read, so load it here and test the queue read.
+    pytest.importorskip("gateway.session")
     home = tmp_path / "profile"
     home.mkdir()
     with sqlite3.connect(home / "state.db") as db:

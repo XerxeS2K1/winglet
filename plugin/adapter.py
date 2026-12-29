@@ -17,6 +17,7 @@ Config (``.env`` or ``config.yaml`` ``platforms.winglet.extra``):
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 from datetime import datetime, timezone
@@ -372,12 +373,17 @@ class WingletAdapter(BasePlatformAdapter):
             # owns separate storage and never adopts the user's dashboard rooms.
             from .rooms import Rooms
             from .rooms_hermes import build_worker
+            worker = None
             try:
                 worker = await asyncio.to_thread(build_worker, self, Path(store.path).parent / "rooms-runtime.sqlite", hub)
                 hub.rooms = Rooms(hub, worker, Path(store.path).parent / "rooms-meta.sqlite")
                 worker.start()
             except Exception:
                 logger.warning("[%s] hosted rooms unavailable on this Hermes", self.name, exc_info=True)
+                hub.rooms = None  # the rooms flags in /api/info stay off
+                if worker is not None:  # built but not running: release its store handle
+                    with contextlib.suppress(Exception):
+                        worker.stop(timeout=2)
 
             from gateway.platforms.shared_ingress import bind_listener
             # No access log: device tokens ride in WebSocket/media query strings and must not reach log files.
@@ -951,7 +957,7 @@ class WingletAdapter(BasePlatformAdapter):
     def send_exec_approval(
         self, chat_id: str, command: str, session_key: str, description: Optional[str] = None,
         metadata: Optional[Dict[str, Any]] = None, allow_permanent: bool = True, allow_session: bool = True,
-        smart_denied: bool = False, *, request_id: Optional[str] = None,
+        smart_denied: bool = False, *, request_id: Optional[str] = None, audience: str = "",
     ) -> Coroutine[Any, Any, SendResult]:
         """Capture the notified ID synchronously, then let Hermes render/schedule its prompt.
 
@@ -966,10 +972,12 @@ class WingletAdapter(BasePlatformAdapter):
             identity = bridge.notified_request_id(self, chat_id, session_key)
             if identity is not None:
                 metadata["approval_request_id"] = identity
+        # Hermes 1.1 names who may answer a request raised in a shared chat or room with ``audience``. Pass it on only
+        # when there is one: a Hermes before 1.1 neither sends it nor accepts it.
         return super().send_exec_approval(
             chat_id=chat_id, command=command, session_key=session_key, description=description,
             metadata=metadata, allow_permanent=allow_permanent, allow_session=allow_session,
-            smart_denied=smart_denied)
+            smart_denied=smart_denied, **({"audience": audience} if audience else {}))
 
     async def _send_exec_approval_prompt(self, prompt: ExecApprovalPrompt) -> SendResult:
         hub = self._hub

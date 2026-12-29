@@ -1,8 +1,8 @@
 name: winglet
 label: Winglet
 kind: platform
-version: 0.13.1
-# Checked against Hermes 0.22.7 and 0.23.0. Hermes refuses to load (and auto-update refuses to
+version: 0.13.2
+# Checked against Hermes 0.22.7, 0.23.0 and 1.1.2. Hermes refuses to load (and auto-update refuses to
 # install) a plugin whose range does not cover the running version.
 requires_hermes: ">=0.22.7"
 description: >
@@ -52,9 +52,19 @@ optional_env:
     prompt: "Allow API keys from the web app over the tunnel? (true/false)"
     password: false
 
+provides_hooks:
+  - agent_loop_stopped
+  - on_session_end
+  - post_tool_call
+  - pre_llm_call
+  - pre_tool_call
+  - subagent_start
+  - subagent_stop
 provides_tools:
   - phone_status
   - phone_shared_note
   - phone_location
   - phone_contacts
   - phone_calendar
+  - ask_bot
+  - make_bot

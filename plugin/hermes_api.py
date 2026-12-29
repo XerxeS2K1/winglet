@@ -18,6 +18,7 @@ import math
 import re
 import shutil
 import sqlite3
+import sys
 import time
 import unicodedata
 import urllib.error
@@ -90,7 +91,8 @@ def speech_available() -> bool:
     """Whether this Hermes has the two functions the voice loop calls. A missing one leaves the
     capability false rather than half-working."""
     try:
-        from tools.voice_mode import transcribe_recording
+        from .hermes_compat import transcribe_recording
+        transcribe_recording = transcribe_recording()
         from tools.tts_tool import text_to_speech_tool
     except Exception:
         logger.debug("[winglet] speech functions unavailable")
@@ -119,7 +121,8 @@ class SpeechBackend:
         """Configured provider names for the app's explicit provider choice (never secrets)."""
         out = {"stt": {"provider": ""}, "tts": {"provider": ""}}
         try:
-            from tools.transcription_tools import _get_provider as stt_provider, _load_stt_config
+            from .hermes_compat import stt_provider_functions
+            stt_provider, _load_stt_config = stt_provider_functions()
             with _profile_scope():
                 out["stt"]["provider"] = str(stt_provider(_load_stt_config()) or "")
         except Exception:
@@ -138,8 +141,8 @@ class SpeechBackend:
 
         def run() -> dict:
             with _profile_scope():
-                from tools.voice_mode import transcribe_recording
-                return transcribe_recording(path)
+                from .hermes_compat import transcribe_recording
+                return transcribe_recording()(path)
 
         try:
             result = await asyncio.to_thread(run)
@@ -437,7 +440,8 @@ def set_default_model(provider: str, model: str, *, confirm: bool = False) -> di
     try:
         from hermes_cli.web_server_config import _apply_model_assignment_sync, _prepare_main_assignment
         from hermes_cli.config import load_config
-        from hermes_cli.web_routers._common import _CONFIG_MUTATION_LOCK
+        from .hermes_compat import config_mutation_lock
+        _CONFIG_MUTATION_LOCK = config_mutation_lock()
     except Exception as exc:
         raise HermesUnavailable("model assignment unavailable") from exc
     if not confirm:
@@ -1484,13 +1488,13 @@ def change_routine(job_id: str, action: str, updates: Optional[dict] = None) -> 
 def routine_history_available() -> bool:
     try:
         from cron import executions, jobs
-        from hermes_state import SessionDB
+        from .hermes_compat import sessions_available
         from hermes_time import get_timezone_name
         return (all(callable(getattr(executions, k, None)) for k in ('list_executions', 'get_execution', '_owner_is_live'))
                 and all(callable(getattr(jobs, k, None)) for k in ('_current_cron_store', '_normalize_job_record', 'get_cron_output_dir'))
                 and isinstance(getattr(executions, 'MAX_TERMINAL_EXECUTIONS', None), int)
                 and hasattr(executions, 'EXECUTIONS_FILE')
-                and callable(get_timezone_name) and callable(getattr(SessionDB, 'list_cron_job_runs', None)))
+                and callable(get_timezone_name) and sessions_available())
     except Exception:
         return False
 
@@ -1509,7 +1513,7 @@ def routine_history_source(routine_id: Optional[str] = None) -> dict:
     from cron import executions
     from hermes_constants import get_hermes_home
     from hermes_time import get_timezone_name, now
-    from hermes_state import SessionDB
+    from .hermes_compat import session_reader
     if not routine_history_available(): raise HermesUnavailable('routine history unavailable')
     if routine_id is not None and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', routine_id):
         raise HermesRefused('Invalid routine identity.')
@@ -1585,8 +1589,7 @@ def routine_history_source(routine_id: Optional[str] = None) -> dict:
     sessions = []
     complete_sessions = True
     if (home / 'state.db').is_file():
-        db = SessionDB(db_path=home / 'state.db', read_only=True)
-        try:
+        with session_reader(home) as db:
             for job_id in selected:
                 limit = min(200, 500-len(sessions))
                 batch = db.list_cron_job_runs(job_id, limit=limit, offset=0)
@@ -1596,7 +1599,6 @@ def routine_history_source(routine_id: Optional[str] = None) -> dict:
                 if len(sessions) >= 500:
                     complete_sessions = False
                     break
-        finally: db.close()
     return {'jobs': jobs[:1000], 'complete_jobs': len(jobs) <= 1000, 'executions': records,
             'coverage_from': coverage_from, 'routine_id': routine_id, 'complete_records': complete_records, 'complete_executions': complete_executions, 'complete_outputs': complete_outputs, 'complete_sessions': complete_sessions, 'outputs': outputs, 'sessions': sessions, 'timezone': get_timezone_name() or str(now().tzinfo)}
 
@@ -2356,8 +2358,9 @@ async def start_mcp_sign_in(name: str, callback_url: str) -> dict:
         from hermes_cli.mcp_config import _get_mcp_servers
         from hermes_cli.web_server_mcp import _run_dashboard_mcp_oauth
         from hermes_constants import get_hermes_home
-        from tools.mcp_dashboard_oauth import DashboardOAuthFlow, exception_message
         from tui_gateway.mcp_rpc_helpers import server_configs_with_sources
+        from .hermes_compat import dashboard_oauth
+        DashboardOAuthFlow, exception_message = dashboard_oauth()
     except Exception as exc:
         raise HermesUnavailable("MCP sign-in unavailable") from exc
 
@@ -2385,9 +2388,11 @@ async def start_mcp_sign_in(name: str, callback_url: str) -> dict:
             flow.mark_error("Started again", cancelled=True)
     if sum(not f.worker_done for f in _sign_ins.values()) >= _MAX_SIGN_INS:
         raise HermesRefused("Too many sign-ins are in progress. Try again in a few minutes.")
-    flow = DashboardOAuthFlow(flow_id=secrets.token_urlsafe(24), server_name=name, profile=_BOT.get(), hermes_home=home,
-                              redirect_uri=(cfg.get("oauth") or {}).get("redirect_uri") or callback_url,
-                              reconnect_live=True)
+    flow_args = dict(flow_id=secrets.token_urlsafe(24), server_name=name, hermes_home=home,
+                     redirect_uri=(cfg.get("oauth") or {}).get("redirect_uri") or callback_url, reconnect_live=True)
+    if _accepts(DashboardOAuthFlow, ("profile",)):  # before 1.1 the flow carried its profile; now only its home
+        flow_args["profile"] = _BOT.get()
+    flow = DashboardOAuthFlow(**flow_args)
     _sign_ins[flow.flow_id] = flow
     threading.Thread(target=_run_dashboard_mcp_oauth, args=(flow, cfg), daemon=True, name=f"winglet-mcp-{name}").start()
     try:
@@ -2470,15 +2475,28 @@ def _session_row(row: dict) -> dict:
             "preview": preview[:200], "active": bool(row.get("is_active")), "pinned": bool(row.get("pinned"))}
 
 
+def _json_payload(result) -> dict:
+    """A route's answer as a dict: older Hermes returns the dict, Hermes 1.1 a JSON ``Response`` with an ETag."""
+    if isinstance(result, dict):
+        return result
+    body = getattr(result, "body", None)
+    if isinstance(body, (bytes, bytearray)):
+        return json.loads(bytes(body).decode("utf-8"))
+    raise HermesUnavailable("sessions list in an unknown shape")
+
+
 def list_sessions(limit: int, offset: int) -> dict:
     """The most recently active conversations first, across every platform and routine."""
     get_sessions = _router("sessions").get_sessions
     try:
         with _profile_scope():
             # Called directly, so every query parameter is passed: their defaults are FastAPI markers.
-            page = get_sessions(limit=limit, offset=offset, min_messages=1, archived="exclude", order="recent",
-                                source=None, sources=None, exclude_sources=None, cwd_prefix=None, full=False,
-                                profile=_BOT.get())
+            query = dict(limit=limit, offset=offset, min_messages=1, archived="exclude", order="recent",
+                         source=None, sources=None, exclude_sources=None, cwd_prefix=None, full=False,
+                         profile=_BOT.get())
+            if _accepts(get_sessions, ("request",)):
+                query["request"] = None  # Hermes 1.1 takes the HTTP request first; None means "no conditional GET"
+            page = _json_payload(get_sessions(**query))
     except Exception as exc:
         if isinstance(getattr(exc, "status_code", None), int):
             raise HermesRefused(_detail(exc)) from exc
@@ -2809,12 +2827,17 @@ def _rpc(method: str, params: dict) -> dict:
 
 
 def bots_available() -> bool:
+    saved = sys.stdout
     try:
         from hermes_cli.profiles import profiles_to_serve, read_profile_meta  # noqa: F401
         from tui_gateway import server
         return "profiles.create" in server._methods
     except Exception:
         return False
+    finally:
+        # Importing Hermes's server module does `sys.stdout = sys.stderr` (stdout is its JSON-RPC pipe). Whoever
+        # called us (plugin loading, the validator's probe, a tool check) still owns stdout.
+        sys.stdout = saved
 
 
 def _bot_row(name: str, home) -> dict:
@@ -3085,7 +3108,8 @@ def bot_activity(home: Path, profile: str = "default", *, include_queue: bool = 
     delegating = False
     delegation_known = True
     try:
-        from tools.async_delegation import list_async_delegations, _LIVE_STATES
+        from .hermes_compat import async_delegations
+        list_async_delegations, _LIVE_STATES = async_delegations()
         from gateway.session import _session_key_namespace
         prefix = _session_key_namespace(profile) + ":"
         for record in list_async_delegations():

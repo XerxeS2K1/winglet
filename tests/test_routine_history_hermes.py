@@ -10,9 +10,46 @@ import pytest
 executions=pytest.importorskip('cron.executions')
 from cron import jobs
 from hermes_constants import set_hermes_home_override, reset_hermes_home_override
-from hermes_state import SessionDB
 from plugin import hermes_api
 from plugin.routine_history import RoutineHistory
+
+
+def make_session(home,session_id,source):
+    """A session record in the profile's real store: the storage interface (Hermes 1.1+) or SessionDB."""
+    try:
+        from persistence_assembly import open_persistence, profile_scope
+        from persistence.conversation.sessions import NewSession
+    except ImportError:
+        from hermes_state import SessionDB
+        db=SessionDB(db_path=home/'state.db')
+        db.create_session(session_id,source=source)
+        db.close()
+        return
+    store=open_persistence(profile_scope(home=home),eager=True)
+    try: store.sessions.create(NewSession(session_id=session_id,source=source))
+    finally: store.close()
+
+
+def record_unified_run(home,job_id,execution_id):
+    """A scheduler fire as Hermes 1.1 records it: a source='cron' session under a runtime-minted ``local-*`` id,
+    admitted by the scheduler principal as ``cron:<job>:<execution>`` (what ``gateway/session_cron.py`` writes).
+    Only the public storage interface is used. Returns the session id."""
+    from persistence_assembly import open_persistence, profile_scope
+    from persistence.authority.bindings import cron_request_id, local_session_id
+    from persistence.authority.vocabulary import CRON_PRINCIPAL_ID
+    from persistence.conversation.sessions import NewSession
+    request_id=cron_request_id(job_id,execution_id)
+    session_id=str(local_session_id(str(home),CRON_PRINCIPAL_ID,request_id))
+    store=open_persistence(profile_scope(home=home),eager=True)
+    try:
+        epoch=store.runtime.begin_epoch(instance_id='winglet-test')
+        store.sessions.create(NewSession(session_id=session_id,source='cron'))
+        store.admissions.admit(epoch=epoch,principal_id=CRON_PRINCIPAL_ID,session_id=session_id,
+                               request_id=request_id,payload={'text':''})
+        identity=store.sessions.cron_run_identity(session_id)
+        assert (identity.cron_job_id,identity.cron_execution_id)==(job_id,execution_id)  # Hermes itself calls it this run
+    finally: store.close()
+    return session_id
 
 
 @pytest.fixture
@@ -33,10 +70,8 @@ def test_real_ledger_claim_running_finish_and_readonly_source(profile):
     first=hermes_api.routine_history_source(job['id'])
     assert first['executions'][0]['id']==run['id'] and first['executions'][0]['status']=='claimed'
     executions.mark_execution_running(run['id'])
-    db=SessionDB(db_path=profile/'state.db')
     session_id='cron_'+job['id']+'_20261025_100000'
-    db.create_session(session_id,source='cron')
-    db.close()
+    make_session(profile,session_id,'cron')
     output=jobs.save_job_output(job['id'],'# Cron Job: Ledger test\n\n## Prompt\n\nSynthetic prompt\n\n## Response\n\nSynthetic result')
     executions.finish_execution(run['id'],success=True,delivery_outcome='local')
     before=(profile/'cron/executions.db').read_bytes()
@@ -135,3 +170,26 @@ def test_missing_readsafe_native_primitive_disables_feature(monkeypatch):
     assert hermes_api.routine_history_available()
     monkeypatch.setattr(jobs,'_normalize_job_record',None)
     assert not hermes_api.routine_history_available()
+
+
+def test_a_run_recorded_by_hermes_1_1_shows_up_in_history(profile):
+    """Hermes 1.1 files a fire under a ``local-*`` id, not ``cron_<job>_<time>``; the history must still find it."""
+    pytest.importorskip('persistence_assembly',reason='the Hermes 1.1 storage interface')
+    job=jobs.create_job('Synthetic prompt','every 1h',name='Unified run',deliver='local')
+    other=jobs.create_job('Other prompt','every 1h',name='Other job',deliver='local')
+    run=executions.create_execution(job['id'],source='builtin')
+    executions.mark_execution_running(run['id'])
+    session_id=record_unified_run(profile,job['id'],run['id'])
+    other_session=record_unified_run(profile,other['id'],executions.create_execution(other['id'],source='builtin')['id'])
+    jobs.save_job_output(job['id'],'# Cron Job: Unified run\n\n## Prompt\n\nSynthetic prompt\n\n## Response\n\nSynthetic result')
+    executions.finish_execution(run['id'],success=True,delivery_outcome='local')
+    assert hermes_api.routine_history_available()
+    observed=hermes_api.routine_history_source(job['id'])
+    assert [row['id'] for row in observed['sessions']]==[session_id]  # this job's run only
+    assert observed['sessions'][0]['source']=='cron' and observed['sessions'][0]['job_id']==job['id']
+    assert other_session not in {row['id'] for row in observed['sessions']}
+    h=RoutineHistory(profile/'mirror.db')
+    try:
+        h.sync(None,observed)
+        assert h.detail(None,job['id'],run['id'])['session_id']==session_id
+    finally: h.close()

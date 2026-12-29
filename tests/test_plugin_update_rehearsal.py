@@ -21,6 +21,9 @@ from test_plugin_update_flow import NEXT, RELEASE, owner, update  # noqa: F401
 from test_plugin_update_install import world, rows  # noqa: F401
 
 
+# The staged manifest asks for a package that is NOT installed. Hermes v1.1 only asks for consent when a
+# declared requirement is unsatisfied; a requirement the venv already has (httpx) needs no consent, so the
+# refusal this file rehearses never happened.
 CHILD = '''
 import argparse, json, pathlib, shutil, sys
 from hermes_cli.subcommands.plugins import build_plugins_parser
@@ -33,7 +36,7 @@ root = pathlib.Path(__import__('os').environ['HERMES_HOME'])
 target = root / 'plugins' / 'winglet'
 staged = root / 'staged'
 staged.mkdir()
-(staged / 'plugin.yaml').write_text('name: winglet\\nversion: 0.99.0\\npython_dependencies:\\n  - httpx>=0.27,<1\\n')
+(staged / 'plugin.yaml').write_text('name: winglet\\nversion: 0.99.0\\npython_dependencies:\\n  - winglet-rehearsal-not-installed>=1\\n')
 (staged / 'hub.py').write_text('VERSION = "0.99.0"\\n')
 workspace.enabled_plugin_dirs = lambda **kw: [target.resolve()]
 meta = root / 'plugins' / '.install-metadata.json'
@@ -138,5 +141,5 @@ async def test_child_without_yes_deps_reproduces_live_refusal_without_publicatio
         '--ref', RELEASE['sha'], '--force', '--no-enable')), env={'HERMES_HOME': str(w.root)},
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
     out, _ = await proc.communicate()
-    assert proc.returncode == 1 and b'dependency install skipped (non-interactive)' in out
+    assert proc.returncode == 1 and b'dependency install skipped (non-interactive)' in out, (proc.returncode, out)
     assert (w.plugin / 'plugin.yaml').read_bytes() == original

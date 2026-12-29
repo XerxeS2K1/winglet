@@ -1,13 +1,50 @@
-"""Feature-owned hosted-room worker using the installed Hermes scheduler and RPCs."""
+"""Feature-owned hosted-room worker using the installed Hermes scheduler and RPCs.
+
+Hermes 1.1 builds a room service on a ``Persistence`` store (``store=``, ``placement=``) and reads rooms
+through helpers that take that store; older Hermes took a database path. Both are handled here and in
+``rooms.py`` through ``room_target``, so an older Hermes keeps working and nothing opens the room file
+behind Hermes's back on 1.1.
+"""
 from pathlib import Path
+import inspect
 import os
 import json
 import sqlite3
 import threading
 
 
+def room_target(worker):
+    """What Hermes's room helpers take first: ``(store,), {placement}`` on Hermes 1.1, ``(db_path,), {}`` before."""
+    if getattr(worker, 'store', None) is not None:
+        return (worker.store,), {'placement': worker.placement}
+    return (worker.db_path,), {}
+
+
+def accepted_payload(worker, room_id, event_id):
+    """The payload of an already-recorded room event with this ID, or None."""
+    store = getattr(worker, 'store', None)
+    if store is not None:
+        event = store.hosted_rooms.event_by_id(placement=worker.placement, room_id=room_id, event_id=event_id)
+        return None if event is None else event['payload']
+    with sqlite3.connect(worker.db_path) as db:
+        row = db.execute('SELECT payload_json FROM hosted_room_events WHERE room_id=? AND event_id=?',
+                         (room_id, event_id)).fetchone()
+    return None if row is None else json.loads(row[0])
+
+
+def is_missing_room(exc):
+    """True for Hermes's "no such room" error, whichever module defines it (matched by name: no private import)."""
+    return any(c.__name__ == 'RoomNotFoundError' for c in type(exc).__mro__)
+
+
+def takes_store(service_class):
+    """True when this Hermes builds its room service on a Persistence store (Hermes 1.1 and later)."""
+    return 'store' in inspect.signature(service_class.__init__).parameters
+
+
 def build_worker(adapter, db_path: Path, hub):
     from tui_gateway import server
+    from .hermes_compat import session_row
     from tui_gateway.hosted_room_service import HostedRoomService
     from tui_gateway.hosted_room_server_rpc import HostedRoomServerRPC
     from hermes_cli.profiles import _get_default_hermes_home
@@ -35,7 +72,7 @@ def build_worker(adapter, db_path: Path, hub):
             with server._profile_db({'profile': profile}, writer=False) as db:
                 if db is None:
                     raise RuntimeError('Room profile session store is unavailable')
-                row = db.get_session(stored_id)
+                row = session_row(db, stored_id)
             if row is not None:
                 if row.get('source') != 'bot_room' or not row.get('hidden'):
                     raise RuntimeError('Refusing to adopt a non-room session')
@@ -72,15 +109,46 @@ def build_worker(adapter, db_path: Path, hub):
     class Worker(HostedRoomService):
         _revocation = threading.local()
 
+        def _last_user_actor(self, room_id):
+            """The actor of the room's newest ``message.user`` event, or None. Reads through Hermes's room API."""
+            from gateway.hosted_rooms import read_events, room_state
+            args, kwargs = room_target(self)
+            low = max(0, room_state(*args, room_id=room_id, **kwargs)['latest_seq'] - 100)
+            while True:
+                page = read_events(*args, room_id=room_id, since_seq=low, limit=100, **kwargs)
+                for event in reversed(page['events']):
+                    if event['kind'] == 'message.user':
+                        return event['actor']
+                if low == 0:
+                    return None
+                low = max(0, low - 100)
+
         def author_allowed(self, room_id):
-            with sqlite3.connect(self.db_path) as db:
-                last = db.execute("SELECT actor_json FROM hosted_room_events WHERE room_id=? AND kind='message.user' ORDER BY seq DESC LIMIT 1",
-                                  (room_id,)).fetchone()
+            if takes_store(HostedRoomService):
+                last = self._last_user_actor(room_id)
+            else:
+                with sqlite3.connect(self.db_path) as db:
+                    row = db.execute("SELECT actor_json FROM hosted_room_events WHERE room_id=? AND kind='message.user' ORDER BY seq DESC LIMIT 1",
+                                     (room_id,)).fetchone()
+                last = json.loads(row[0]) if row else None
             if last is None:
                 return True
-            actor_id = json.loads(last[0]).get('id','')
+            actor_id = last.get('id','')
             actor = hub.store.get_device(actor_id.removeprefix('winglet:')) if actor_id.startswith('winglet:') else None
             return actor is not None and actor.get('role')=='owner'
+
+        def _make_rpc(self, server):
+            # Hermes 1.1 builds the RPC inside the service, with the room store's path, root, placement and
+            # progress owner. Winglet's guarded RPC takes the same four so attachments and member progress
+            # keep working; install_rpc then puts the identity-checking wrapper around it.
+            return RoomRPC(server, db_path=self.db_path, root=self._root, placement=self.placement,
+                           progress_owner=self.progress_owner)
+
+        def stop(self, *, timeout=5.0):
+            stopped = super().stop(timeout=timeout)
+            if stopped and getattr(self, 'store', None) is not None and hasattr(self.store, 'close'):
+                self.store.close()
+            return stopped
 
         def install_rpc(self, base):
             worker = self
@@ -137,7 +205,19 @@ def build_worker(adapter, db_path: Path, hub):
         def _turn_lock(self, profile):
             return acquire_turn_lock(_get_default_hermes_home(), profile)
 
-    worker = Worker(server, db_path=db_path)
-    rpc = RoomRPC(server)
+    if takes_store(HostedRoomService):
+        # Winglet's rooms live in their own store, in a folder beside the room file, and never in the
+        # user's profile database, so the dashboard's room list does not show them.
+        from persistence_assembly import open_persistence, profile_scope
+        home = Path(db_path).with_suffix('')
+        home.mkdir(parents=True, exist_ok=True)
+        worker = Worker(server, store=open_persistence(profile_scope(home=home)), placement='profile', peer_routes={})
+        rpc = worker.rpc
+        # Rooms made before 1.1 keep their events in the old room file; bring them across once (never raises).
+        from .rooms_legacy import import_legacy_rooms
+        import_legacy_rooms(worker, db_path, Path(db_path).with_name('rooms-meta.sqlite'))
+    else:
+        worker = Worker(server, db_path=db_path)
+        rpc = RoomRPC(server)
     worker.install_rpc(rpc)
     return worker

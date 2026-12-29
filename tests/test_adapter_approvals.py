@@ -364,3 +364,23 @@ def test_a_turn_from_a_device_unpaired_a_moment_ago_is_refused(adapter, monkeypa
     monkeypatch.setattr(adapter._hub, "current_device", current_device)
     source = SimpleNamespace(user_id=type(adapter).__init__.__globals__["USER_PREFIX"] + "d1")
     assert asyncio.run(type(adapter).reauthorize_native_roles(adapter, source)) is False
+
+
+async def test_the_audience_hermes_1_1_names_is_passed_on_only_when_there_is_one(adapter):
+    """No Hermes needed: Hermes 1.1 sends ``audience=``; a Hermes before 1.1 neither sends nor accepts it."""
+    received = []
+
+    async def base_send(self, **kwargs):
+        received.append(kwargs)
+        return SimpleNamespace(success=True)
+
+    parent = type(adapter).__mro__[1]
+    original = parent.send_exec_approval
+    parent.send_exec_approval = base_send
+    try:
+        await adapter.send_exec_approval("general", "ls", "s1", request_id="a", audience="Only Sam can answer")
+        await adapter.send_exec_approval("general", "ls", "s1", request_id="a")
+    finally:
+        parent.send_exec_approval = original
+    assert received[0]["audience"] == "Only Sam can answer"
+    assert "audience" not in received[1]

@@ -1,8 +1,20 @@
+import importlib
 """Activity reads only temporary SQLite data and a fake read-only control verb."""
 import sqlite3
 
 import pytest
 from plugin import hermes_api
+
+
+def delegation_module():
+    """The module holding Hermes's live background-delegation list: agent.subagents.background (Hermes 1.1)
+    or tools.async_delegation (before)."""
+    for name in ('agent.subagents.background', 'tools.async_delegation'):
+        try:
+            return importlib.import_module(name)
+        except ImportError:
+            continue
+    pytest.skip('needs Hermes with background delegation')
 
 
 @pytest.fixture
@@ -18,8 +30,7 @@ def activity(tmp_path, monkeypatch):
     host = tmp_path / 'host'
     from hermes_cli import profiles
     monkeypatch.setattr(profiles, '_get_default_hermes_home', lambda: host)
-    from tools import async_delegation
-    monkeypatch.setattr(async_delegation, 'list_async_delegations', lambda: [])
+    monkeypatch.setattr(delegation_module(), 'list_async_delegations', lambda: [])
     with sqlite3.connect(tmp_path / 'state.db') as db:
         db.execute('CREATE TABLE session_admissions (seq INTEGER PRIMARY KEY, request_id TEXT, status TEXT)')
     return tmp_path, response, requests
@@ -33,9 +44,8 @@ def test_a_bots_work_is_asked_of_the_main_gateway_not_the_bots_own_folder(activi
 
 def test_background_delegation_keeps_its_own_profile_working(activity, monkeypatch):
     home, _, _ = activity
-    from tools import async_delegation
     from gateway.session import _session_key_namespace
-    monkeypatch.setattr(async_delegation, 'list_async_delegations', lambda: [
+    monkeypatch.setattr(delegation_module(), 'list_async_delegations', lambda: [
         {'status': 'running', 'session_key': _session_key_namespace('chef') + ':winglet:chat'}])
     assert hermes_api.bot_activity(home, 'chef')['state'] == 'working'
     assert hermes_api.bot_activity(home, 'default')['state'] == 'idle'

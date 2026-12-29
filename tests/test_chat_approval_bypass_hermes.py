@@ -56,6 +56,9 @@ class Runner:
     def _profile_name_for_source(self, source, adapter_profile=None):
         return adapter_profile  # no profile_routes configured
 
+    def _sync_session_db(self):
+        return None  # Hermes v1.1+ passes this to its key builder; no storage handle in this stand-in
+
 
 @pytest.fixture
 async def gateway(tmp_path, monkeypatch, aiohttp_client):

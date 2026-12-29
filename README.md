@@ -36,7 +36,7 @@ and tap you on the shoulder when they need you.
 > **Support:** this is a personal fork. It is shared as-is, with no promise of support or fixes. Issues and pull requests are welcome, but answers may be slow.
 
 > [!TIP]
-> **New in [v0.13.1](docs/releases/v0.13.1.md):** The app and the server plugin now update as a pair: an Update button for the plugin on the Server screen, a notice when the plugin is behind the app, and a background updater that follows the app's version. Not yet tried on a device.
+> **New in [v0.13.2](docs/releases/v0.13.2.md):** The plugin now works on Hermes 1.1: rooms made before the upgrade keep their history, and Hermes's own plugin check passes. Not yet tried on a device.
 > **Status:** this release's local integration notes, evidence and remaining gates are in [docs/APP_PLAN.md](docs/APP_PLAN.md).
 > Earlier releases added the battery question on Android and Hermes 0.23 support. Since v0.10.1: bot hand-offs show who is busy, what is queued and which chat asked; a strip warns when the model has fallen back; a second pet gallery, Codex Pets.
 
