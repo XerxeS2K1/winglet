@@ -123,7 +123,7 @@ def _run(worker, runtime_file, meta_file, report):
             meta.execute(f'INSERT OR REPLACE INTO {MARKER}(epoch_id,status,events,detail,updated_at) VALUES(?,?,?,?,?)',
                          (epoch, status, events, detail, time.time()))
 
-        from gateway.hosted_rooms import RoomNotFoundError
+        from .rooms_hermes import is_missing_room
         hosted = worker.store.hosted_rooms
         legacy = None
         legacy_error = None
@@ -142,8 +142,11 @@ def _run(worker, runtime_file, meta_file, report):
                     hosted.room_state(placement=worker.placement, room_id=epoch, include_disbanded=True)
                     mark(epoch, 'present')
                     continue
-                except RoomNotFoundError:
-                    pass
+                except Exception as exc:
+                    if not is_missing_room(exc):
+                        report['failed'].append(epoch)
+                        mark(epoch, 'failed', detail=f'{type(exc).__name__}: {exc}'[:500])
+                        continue
                 if legacy is None and legacy_error is None:
                     mark(epoch, 'absent', detail='no legacy room file')
                     continue

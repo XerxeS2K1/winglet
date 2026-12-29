@@ -32,13 +32,9 @@ def accepted_payload(worker, room_id, event_id):
     return None if row is None else json.loads(row[0])
 
 
-def missing_room_errors():
-    """The error Hermes raises for a room its store does not hold (an empty tuple where Hermes has none)."""
-    try:
-        from gateway.hosted_rooms import RoomNotFoundError
-    except ImportError:
-        return ()
-    return (RoomNotFoundError,)
+def is_missing_room(exc):
+    """True for Hermes's "no such room" error, whichever module defines it (matched by name: no private import)."""
+    return any(c.__name__ == 'RoomNotFoundError' for c in type(exc).__mro__)
 
 
 def takes_store(service_class):

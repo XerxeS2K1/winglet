@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .execution import redact
-from .rooms_hermes import accepted_payload, missing_room_errors, room_target
+from .rooms_hermes import accepted_payload, is_missing_room, room_target
 
 _ID = re.compile(r'^[A-Za-z0-9._:-]{16,96}$')
 _MENTION = re.compile(r'@([A-Za-z0-9][A-Za-z0-9._:-]*)', re.I)
@@ -119,7 +119,9 @@ class Rooms:
         epochs = json.loads(row['epochs'])
         try:
             latest = room_state(*args, room_id=epochs[-1], **kwargs)
-        except missing_room_errors():
+        except Exception as exc:
+            if not is_missing_room(exc):
+                raise
             # Listed here but absent from Hermes's store (an old room whose import failed): show it, flagged,
             # rather than failing the whole list. It cannot be written to until its history arrives.
             return {'id': row['id'], 'title': row['title'], 'members': json.loads(row['members']),
@@ -192,7 +194,9 @@ class Rooms:
     def log(self, device, room_id, epoch=0, after=0):
         try:
             return self._log(device, room_id, epoch, after)
-        except missing_room_errors():
+        except Exception as exc:
+            if not is_missing_room(exc):
+                raise
             raise RoomError(_NOT_UPGRADED, 409)
 
     def _log(self, device, room_id, epoch=0, after=0):
@@ -378,11 +382,10 @@ class Rooms:
                     # and making it executable again. Read cursors are monotonic by nature.
                     db.execute('INSERT INTO winglet_room_ops VALUES(?,?,?,?)',(operation,device['id'],canonical,json.dumps(answer)))
                 db.commit()
-            except missing_room_errors():
+            except Exception as exc:
                 db.rollback()
-                raise RoomError(_NOT_UPGRADED, 409)
-            except Exception:
-                db.rollback()
+                if is_missing_room(exc):
+                    raise RoomError(_NOT_UPGRADED, 409)
                 raise
         self.hub.audit('room.'+action, device, summary=f'Room {room_id or answer.get("id", "")}')
         return answer

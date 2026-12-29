@@ -68,6 +68,13 @@ jobs:
       - name: Hermes is really there
         run: python -c "import gateway.run_turn, hermes_cli.tools_config"
       - run: pytest -q
+      - name: Hermes's own plugin validator
+        # Fails on any failed check, or when Winglet uses more private Hermes code than scripts/hermes_validate_baseline.json.
+        env:
+          HERMES_DISABLE_LAZY_INSTALLS: "1"
+        run: |
+          export HERMES_HOME="$(mktemp -d)"
+          python scripts/check_hermes_validate.py
 
   app:
     name: App typecheck + web build

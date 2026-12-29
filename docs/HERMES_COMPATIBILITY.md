@@ -75,9 +75,10 @@ folder). Rooms made before 1.1 have their messages only in the old `rooms-runtim
 `python scripts/check_hermes_validate.py` runs `hermes plugins validate plugin --json` (read-only, about a minute) and
 fails when any of its checks fails or when Winglet uses more private Hermes code than `scripts/hermes_validate_baseline.json`
 records (169 private imports and 12 private attributes on Hermes v1.1.2). Those uses are what broke on v1.1; lower the
-baseline in the same change that removes one. It is not yet a step in `ci.yml`: on the scratch Hermes v1.1.2 environment
-used for these tests its capability-probe check fails (that environment relaunches itself while Hermes loads), so it
-has not been seen to pass on a clean install. Add it to the `hermes` job once it does.
+baseline in the same change that removes one. It runs as a step of the `hermes` job in `ci.yml`. Run by hand against the scratch Hermes v1.1.2 environment (with
+`HERMES_DISABLE_LAZY_INSTALLS=1` and an empty `HERMES_HOME`) it exits 0. It used to fail the "capability probe" check
+because loading the plugin imported Hermes's server module, which replaces `sys.stdout`; the plugin no longer does that
+while it loads.
 
 ## If something stops working after a Hermes update
 

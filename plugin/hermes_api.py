@@ -18,6 +18,7 @@ import math
 import re
 import shutil
 import sqlite3
+import sys
 import time
 import unicodedata
 import urllib.error
@@ -2826,12 +2827,17 @@ def _rpc(method: str, params: dict) -> dict:
 
 
 def bots_available() -> bool:
+    saved = sys.stdout
     try:
         from hermes_cli.profiles import profiles_to_serve, read_profile_meta  # noqa: F401
         from tui_gateway import server
         return "profiles.create" in server._methods
     except Exception:
         return False
+    finally:
+        # Importing Hermes's server module does `sys.stdout = sys.stderr` (stdout is its JSON-RPC pipe). Whoever
+        # called us (plugin loading, the validator's probe, a tool check) still owns stdout.
+        sys.stdout = saved
 
 
 def _bot_row(name: str, home) -> dict:

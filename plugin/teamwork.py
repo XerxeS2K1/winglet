@@ -363,7 +363,7 @@ def register(ctx) -> None:
         # Hermes drops a tool whose check_fn is false without a word, so say why ask_bot would be missing.
         if not can_deliver():
             logger.warning("[winglet] ask_bot is off: this Hermes has no tools.bot_live_delivery (needs v0.22.5 or later)")
-        elif not available():
-            logger.info("[winglet] ask_bot and make_bot are off: Hermes isn't serving more than one bot profile")
+        # Whether Hermes serves bot profiles is decided later, by check_fn, when the tools are listed: asking now would
+        # import Hermes's server module while plugins load (it takes over sys.stdout).
     except Exception:
         logger.warning("[winglet] couldn't add the bot teamwork tools", exc_info=True)
