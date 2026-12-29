@@ -52,7 +52,8 @@ reported as off in `/api/info` (`features`), the app hides it, and nothing else 
 | `sessions` | Session listing and search on the gateway runner |
 | Member tool limits | The step that caps a turn's tools. If it is missing, members' messages are refused rather than sent unlimited. |
 | Voice | `speech.voice.mode` (before Hermes 1.1: `tools.voice_mode`) and `tools.tts_tool` |
-| Routine history | `cron.executions` and Hermes's storage interface (`persistence_assembly`; before Hermes 1.1: `hermes_state.SessionDB`) |
+| Routine history | `cron.executions` and Hermes's storage interface (`persistence_assembly`, `sessions.list_cron_job_runs(job_id, SessionWindow)`; before Hermes 1.1: `hermes_state.SessionDB`). On Hermes 1.1 a run is filed under a `local-*` session id and found through its scheduler admission (`cron:<job>:<execution>`); a test records one that way and checks it shows up. Hermes lists only a run's first session, so a run whose session was later compressed links to the first one. |
+| Chat titles (a new chat takes the name Hermes gives its session) | The gateway session store's per-session storage handle (`_persistence_for_session_id`, then `sessions.get_title` and `get_title_source`); before Hermes 1.1: the session database's `get_session_title`. Hermes has no public read on the gateway session store, so the private handle stays; a test reads a title through Hermes's real `SessionStore`. If neither exists the chat simply keeps its own name. |
 
 ## Upgrading to Hermes 1.1 with rooms you already have
 
