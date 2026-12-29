@@ -51,8 +51,8 @@ reported as off in `/api/info` (`features`), the app hides it, and nothing else 
 | `checkpoints`, `checkpoint_restore` | `tools.checkpoint_manager` (and its `restore`) |
 | `sessions` | Session listing and search on the gateway runner |
 | Member tool limits | The step that caps a turn's tools. If it is missing, members' messages are refused rather than sent unlimited. |
-| Voice | `tools.voice_mode` and `tools.tts_tool` |
-| Routine history | `cron.executions` and `hermes_state.SessionDB` |
+| Voice | `speech.voice.mode` (before Hermes 1.1: `tools.voice_mode`) and `tools.tts_tool` |
+| Routine history | `cron.executions` and Hermes's storage interface (`persistence_assembly`; before Hermes 1.1: `hermes_state.SessionDB`) |
 
 ## Upgrading to Hermes 1.1 with rooms you already have
 

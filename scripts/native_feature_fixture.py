@@ -20,19 +20,21 @@ from aiohttp import web
 from gateway.config import GatewayConfig
 from gateway.platforms.base import Platform, SessionSource
 from gateway.session import AsyncSessionStore, SessionStore
-from hermes_state import SessionDB
 from tools.checkpoint_manager import CheckpointManager
-from tools.process_registry import process_registry
 from plugin import execution, hermes_api
 from plugin.branching import BranchService
 from plugin.hub import Hub
 from plugin.store import Store
 from plugin.processes import Processes
+from plugin.hermes_compat import process_registry_module
+sys.path.insert(0,str(ROOT/'tests'))
+from hermes_session_db import session_db
+process_registry=process_registry_module().process_registry  # terminal_backends from 1.1, tools before
 
 async def main():
     store=Store(scratch/'winglet.db')
     sessions=SessionStore(sessions_dir=scratch/'sessions',config=GatewayConfig())
-    db=SessionDB(db_path=scratch/'hermes.db'); sessions._db=db
+    db=session_db(sessions,scratch/'hermes.db')  # a pinned SessionDB before Hermes 1.1, the store's own storage from 1.1
     runner=SimpleNamespace(session_store=sessions,async_session_store=AsyncSessionStore(sessions))
     hub=Hub(store,web_root=ROOT/'app/dist',media_dir=scratch/'media',
             bot_info=lambda:{'name':'hermes','title':'Integration Lab','description':'Disposable native QA'})

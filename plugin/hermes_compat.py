@@ -114,13 +114,6 @@ def process_registry_module():
     return module
 
 
-def process_checkpoint_path():
-    """Where Hermes writes its crash-recovery list of background processes for the active profile."""
-    module = process_registry_module()
-    path = getattr(module, "_checkpoint_path", None)  # Hermes 1.1: resolved per call, per profile
-    return path() if callable(path) else module.CHECKPOINT_PATH  # before 1.1: one module constant
-
-
 def session_parent(store, key, session_id):
     """The parent session id of ``session_id``, from a gateway session store; None when there is none or unknown."""
     handle = getattr(store, "_persistence_for_key", None)

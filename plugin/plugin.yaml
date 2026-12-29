@@ -1,8 +1,8 @@
 name: winglet
 label: Winglet
 kind: platform
-version: 0.13.1
-# Checked against Hermes 0.22.7 and 0.23.0. Hermes refuses to load (and auto-update refuses to
+version: 0.13.2
+# Checked against Hermes 0.22.7, 0.23.0 and 1.1.2. Hermes refuses to load (and auto-update refuses to
 # install) a plugin whose range does not cover the running version.
 requires_hermes: ">=0.22.7"
 description: >
