@@ -260,3 +260,39 @@ def test_a_fresh_install_with_no_old_files_does_nothing(env, tmp_path):
     rooms, worker, _ = open_rooms(directory)
     assert rooms.listing(owner)['rooms'] == []
     assert not (directory / 'rooms-runtime.sqlite').exists()
+
+
+def _forget_import(directory):
+    """Drop the done-markers, as if the process died after the room store committed but before the marker was written."""
+    with sqlite3.connect(directory / 'rooms-meta.sqlite') as db:
+        db.execute('DELETE FROM winglet_room_legacy_import')
+
+
+def test_a_room_already_in_the_new_store_is_marked_present_and_not_copied_again(env, tmp_path):
+    owner, open_rooms = env
+    directory = tmp_path / 'present-state'
+    first, second = seed(directory, owner['id'])
+    rooms, worker, _ = open_rooms(directory)
+    assert (count_events(worker, first), count_events(worker, second)) == (8, 4)
+    worker.stop(timeout=5)
+    _forget_import(directory)
+    again, worker2, _ = open_rooms(directory)
+    assert (count_events(worker2, first), count_events(worker2, second)) == (8, 4)
+    with sqlite3.connect(directory / 'rooms-meta.sqlite') as db:
+        assert sorted(db.execute('SELECT epoch_id,status,events FROM winglet_room_legacy_import').fetchall()) == \
+               sorted([(first, 'present', 0), (second, 'present', 0)])
+
+
+def test_copying_a_room_the_new_store_already_holds_reports_present_and_changes_nothing(env, tmp_path):
+    from plugin.rooms_legacy import _copy_room, _readonly
+    owner, open_rooms = env
+    directory = tmp_path / 'present-copy'
+    first, _second = seed(directory, owner['id'])
+    rooms, worker, _ = open_rooms(directory)
+    assert count_events(worker, first) == 8
+    legacy = _readonly(directory / 'rooms-runtime.sqlite')
+    try:
+        assert _copy_room(worker.db_path, legacy, first) == ('present', 0)
+    finally:
+        legacy.close()
+    assert count_events(worker, first) == 8
