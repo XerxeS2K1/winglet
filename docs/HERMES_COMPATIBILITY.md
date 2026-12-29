@@ -54,6 +54,22 @@ reported as off in `/api/info` (`features`), the app hides it, and nothing else 
 | Voice | `tools.voice_mode` and `tools.tts_tool` |
 | Routine history | `cron.executions` and `hermes_state.SessionDB` |
 
+## Upgrading to Hermes 1.1 with rooms you already have
+
+Hermes 1.1 keeps room history in its own store (a folder beside `rooms-runtime.sqlite` in the plugin data
+folder). Rooms made before 1.1 have their messages only in the old `rooms-runtime.sqlite`, while
+`rooms-meta.sqlite` still lists them. The first time Winglet starts on Hermes 1.1 it copies those messages across:
+
+- **Nothing is deleted or changed.** `rooms-runtime.sqlite` is opened read-only, so going back to an older Hermes
+  still works.
+- **It runs once.** Each room gets a row in the `winglet_room_legacy_import` table of `rooms-meta.sqlite`
+  (`done`, `present`, `absent`, or `failed`). `done`, `present` and `absent` are final. Running it again adds
+  nothing; a room is copied whole or not at all.
+- **If it fails** (for example the old file is damaged), the plugin still starts. The room stays in the list with
+  `history_unavailable` set, opening it or sending to it answers 409 "could not be carried over yet", and the copy
+  is tried again at the next start. Check the gateway log for "legacy import".
+- To see where you are: `sqlite3 <plugin-data>/winglet/rooms-meta.sqlite 'select * from winglet_room_legacy_import'`.
+
 ## Hermes's own plugin check
 
 `python scripts/check_hermes_validate.py` runs `hermes plugins validate plugin --json` (read-only, about a minute) and

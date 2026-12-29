@@ -32,6 +32,15 @@ def accepted_payload(worker, room_id, event_id):
     return None if row is None else json.loads(row[0])
 
 
+def missing_room_errors():
+    """The error Hermes raises for a room its store does not hold (an empty tuple where Hermes has none)."""
+    try:
+        from gateway.hosted_rooms import RoomNotFoundError
+    except ImportError:
+        return ()
+    return (RoomNotFoundError,)
+
+
 def takes_store(service_class):
     """True when this Hermes builds its room service on a Persistence store (Hermes 1.1 and later)."""
     return 'store' in inspect.signature(service_class.__init__).parameters
@@ -208,6 +217,9 @@ def build_worker(adapter, db_path: Path, hub):
         home.mkdir(parents=True, exist_ok=True)
         worker = Worker(server, store=open_persistence(profile_scope(home=home)), placement='profile', peer_routes={})
         rpc = worker.rpc
+        # Rooms made before 1.1 keep their events in the old room file; bring them across once (never raises).
+        from .rooms_legacy import import_legacy_rooms
+        import_legacy_rooms(worker, db_path, Path(db_path).with_name('rooms-meta.sqlite'))
     else:
         worker = Worker(server, db_path=db_path)
         rpc = RoomRPC(server)

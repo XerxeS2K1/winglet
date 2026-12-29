@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .execution import redact
-from .rooms_hermes import accepted_payload, room_target
+from .rooms_hermes import accepted_payload, missing_room_errors, room_target
 
 _ID = re.compile(r'^[A-Za-z0-9._:-]{16,96}$')
 _MENTION = re.compile(r'@([A-Za-z0-9][A-Za-z0-9._:-]*)', re.I)
@@ -34,6 +34,10 @@ class RoomError(ValueError):
     def __init__(self, message, status=409):
         super().__init__(message)
         self.status = status
+
+
+_NOT_UPGRADED = ('This room was made before the Hermes upgrade and its earlier messages could not be carried over yet. '
+                 'Restart the Winglet gateway to try again; nothing was deleted.')
 
 
 def clean_title(value):
@@ -113,7 +117,18 @@ class Rooms:
         from gateway.hosted_rooms import room_state
         args, kwargs = room_target(self.worker)
         epochs = json.loads(row['epochs'])
-        latest = room_state(*args, room_id=epochs[-1], **kwargs)
+        try:
+            latest = room_state(*args, room_id=epochs[-1], **kwargs)
+        except missing_room_errors():
+            # Listed here but absent from Hermes's store (an old room whose import failed): show it, flagged,
+            # rather than failing the whole list. It cannot be written to until its history arrives.
+            return {'id': row['id'], 'title': row['title'], 'members': json.loads(row['members']),
+                    'archived': bool(row['archived']), 'revision': row['revision'],
+                    'readers': json.loads(row['readers']) if device['role'] == 'owner' else [],
+                    'can_manage': False, 'can_send': False, 'member_write_supported': False,
+                    'updated_at': row['updated_at'], 'unread': False, 'latest': [len(epochs)-1, 0],
+                    'epoch_count': len(epochs), 'driver': {**self._driver({}), 'turns': []},
+                    'available_profiles': [], 'history_unavailable': True}
         status = self.worker.status(epochs[-1])
         from gateway.hosted_room_driver import list_tasks
         turns = [{'profile':task['payload']['target_profile'], 'status':task['status']}
@@ -175,6 +190,12 @@ class Rooms:
             return self._state(self._room(db, device, room_id), device, db)
 
     def log(self, device, room_id, epoch=0, after=0):
+        try:
+            return self._log(device, room_id, epoch, after)
+        except missing_room_errors():
+            raise RoomError(_NOT_UPGRADED, 409)
+
+    def _log(self, device, room_id, epoch=0, after=0):
         from gateway.hosted_rooms import read_events
         args, kwargs = room_target(self.worker)
         device = self._actor(device)
@@ -357,6 +378,9 @@ class Rooms:
                     # and making it executable again. Read cursors are monotonic by nature.
                     db.execute('INSERT INTO winglet_room_ops VALUES(?,?,?,?)',(operation,device['id'],canonical,json.dumps(answer)))
                 db.commit()
+            except missing_room_errors():
+                db.rollback()
+                raise RoomError(_NOT_UPGRADED, 409)
             except Exception:
                 db.rollback()
                 raise
