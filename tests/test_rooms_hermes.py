@@ -12,7 +12,7 @@ from tui_gateway.hosted_room_service import HostedRoomService
 from plugin.rooms import Rooms, RoomError
 from plugin.hub import Hub
 from plugin.store import Store
-from plugin.rooms_hermes import takes_store
+from plugin.rooms_hermes import room_target, takes_store
 
 
 class SessionStore:
@@ -446,5 +446,94 @@ def test_author_check_and_send_dedupe_read_through_the_store_not_the_room_file(r
             rooms.hub.store.add_device('Remaining owner','test',role='owner',verified=True)
             rooms.hub.store.update_device(owner['id'],role='member')
             assert worker.author_allowed(upstream) is False
+    finally:
+        assert worker.stop(timeout=5)
+
+
+def store_room_env(rooms,tmp_path,name):
+    """A real worker on its own Hermes 1.1 store, with a held bot turn, plus the Rooms wrapper around it."""
+    from plugin.rooms_hermes import build_worker
+    directory=tmp_path/name;directory.mkdir()
+    adapter=SimpleNamespace(_bots_state=lambda:{'bots':[{'name':'ops','served':True}]})
+    worker=build_worker(adapter,directory/'rooms-runtime.sqlite',rooms.hub)
+    held=RPC();held.hold=True
+    worker.install_rpc(held)
+    scoped=Rooms(rooms.hub,worker,directory/'rooms-meta.sqlite')
+    worker.runtime.poll_interval_seconds=.02
+    worker.runtime.active_poll_interval_seconds=.01
+    worker.start()
+    return worker,scoped,held
+
+
+def upstream_id(scoped,rid):
+    with scoped._db() as db:
+        return json.loads(db.execute('SELECT epochs FROM winglet_rooms WHERE id=?',(rid,)).fetchone()[0])[-1]
+
+
+@pytest.mark.skipif(not takes_store(HostedRoomService),reason='the room store API arrived in Hermes 1.1')
+def test_the_worker_only_schedules_rooms_winglet_made(room_env,tmp_path):
+    """A room that sits in the same store but is not in Winglet's room list (a dashboard room) is never adopted."""
+    rooms,owner,_,_=room_env
+    worker,scoped,held=store_room_env(rooms,tmp_path,'bindings')
+    try:
+        rid=create(scoped,owner)
+        worker.create_room(room_id='dashboard-room-1',name='Not a Winglet room',members=scoped._members(['default','ops']))
+        scheduled={binding.room_id for binding in worker.bindings()}
+        assert scheduled=={upstream_id(scoped,rid)}
+        # Archiving a Winglet room takes it out of the schedule too.
+        scoped.mutate(owner,'update',rid,{'operation_id':'archive-operation-1234','revision':1,'archived':True})
+        assert not {binding.room_id for binding in worker.bindings()}
+    finally:
+        assert worker.stop(timeout=5)
+
+
+@pytest.mark.skipif(not takes_store(HostedRoomService),reason='the room store API arrived in Hermes 1.1')
+def test_a_retry_after_a_crash_is_recognised_from_the_recorded_event_and_not_refused_as_busy(room_env,tmp_path):
+    """The room event was written, the receipt was not (a crash in between). The retry must be answered as already
+    accepted even though the room is busy, and the same event ID with different text must be refused."""
+    from plugin.rooms_hermes import accepted_payload
+    rooms,owner,_,_=room_env
+    worker,scoped,held=store_room_env(rooms,tmp_path,'dedupe')
+    try:
+        rid=create(scoped,owner)
+        active=upstream_id(scoped,rid)
+        request={'operation_id':'crash-retry-operation-1','revision':1,'text':'@ops first'}
+        scoped.mutate(owner,'send',rid,request)
+        wait_for(lambda:bool(held.pending))                   # the room is busy with that turn
+        event_id=scoped._opaque(owner,request['operation_id'],'send')
+        assert accepted_payload(worker,active,event_id)['text']=='@ops first'
+        assert accepted_payload(worker,active,'no-such-event-id') is None
+        with scoped._db() as db:                              # the crash: the receipt never committed
+            db.execute('DELETE FROM winglet_room_ops WHERE id=?',(request['operation_id'],))
+        assert scoped.mutate(owner,'send',rid,request)=={'accepted':True}
+        with scoped._db() as db:
+            db.execute('DELETE FROM winglet_room_ops WHERE id=?',(request['operation_id'],))
+        with pytest.raises(RoomError,match='another message'):
+            scoped.mutate(owner,'send',rid,{**request,'text':'@ops something else'})
+        # A genuinely new request is still held back while the room is busy.
+        with pytest.raises(RoomError,match='Wait for this room turn'):
+            scoped.mutate(owner,'send',rid,{'operation_id':'a-new-operation-12345','revision':1,'text':'@ops second'})
+    finally:
+        assert worker.stop(timeout=5)
+
+
+@pytest.mark.skipif(not takes_store(HostedRoomService),reason='the room store API arrived in Hermes 1.1')
+def test_the_author_of_a_message_buried_under_many_events_is_still_found_and_revoked(room_env,tmp_path):
+    rooms,owner,_,_=room_env
+    worker,scoped,held=store_room_env(rooms,tmp_path,'buried')
+    try:
+        rid=create(scoped,owner)
+        active=upstream_id(scoped,rid)
+        scoped.mutate(owner,'send',rid,{'operation_id':'buried-operation-12345','revision':1,'text':'@ops hello'})
+        wait_for(lambda:bool(held.pending))
+        args,kwargs=room_target(worker)
+        state=hosted_rooms.room_state(*args,room_id=active,**kwargs)
+        for number in range(130):                             # more than one page of events after the human message
+            hosted_rooms.rename_room(*args,room_id=active,event_id=f'rename-{number:04d}-padding',name=f'Name {number}',**kwargs)
+        assert hosted_rooms.room_state(*args,room_id=active,**kwargs)['latest_seq']-state['latest_seq']>=130
+        assert worker.author_allowed(active) is True
+        rooms.hub.store.add_device('Remaining owner','test',role='owner',verified=True)
+        rooms.hub.store.update_device(owner['id'],role='member')
+        assert worker.author_allowed(active) is False
     finally:
         assert worker.stop(timeout=5)
